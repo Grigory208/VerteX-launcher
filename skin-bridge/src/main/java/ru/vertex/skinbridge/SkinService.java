@@ -373,7 +373,6 @@ public final class SkinService {
         }
         return null;
     }
-    }
 
     /** Только render-поток: GL-текстуры нельзя создавать из фоновых потоков. */
     private static void apply(String name, SkinTextures template, NativeImage image, String modelHeader) {
