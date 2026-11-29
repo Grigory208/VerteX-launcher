@@ -13,6 +13,7 @@ import net.minecraft.util.Identifier;
 
 import java.io.ByteArrayInputStream;
 import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
 import java.lang.reflect.RecordComponent;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -24,6 +25,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -62,9 +64,24 @@ public final class SkinService {
     private static final Map<String, SkinTextures> resolved = new ConcurrentHashMap<>();
     private static final Map<String, Long> failed = new ConcurrentHashMap<>();
     private static final Set<String> pending = ConcurrentHashMap.newKeySet();
+    private static final Set<String> diagLogged = ConcurrentHashMap.newKeySet();
     private static boolean configLoaded;
 
     private SkinService() { }
+
+    /** Разовый диагностический лог на пару (игрок, причина) — видно, где именно стопорится цепочка. */
+    private static void diag(String name, String reason) {
+        if (diagLogged.add(name + "|" + reason)) {
+            VertexSkinBridgeClient.LOGGER.info("[VertexSkinBridge] инектор: {} — {}", name, reason);
+        }
+    }
+
+    /** Разовый лог ошибки из mixin (не спамим на каждый кадр). */
+    public static void logMixinError(Throwable t) {
+        if (diagLogged.add("mixin|" + t.getClass().getName() + "|" + t.getMessage())) {
+            VertexSkinBridgeClient.LOGGER.warn("[VertexSkinBridge] ошибка в mixin (однократно): {}", t.toString());
+        }
+    }
 
     private static void loadConfig() {
         if (configLoaded) return;
@@ -100,12 +117,22 @@ public final class SkinService {
         try {
             if (player == null || current == null) return null;
             if (player == MinecraftClient.getInstance().player) return null; // свой игрок — через local.png
-            // Трогаем только дефолтных Стивов: если сервер/ваниля уже дали настоящий скин — не мешаем.
-            if (!isDefaultSkin(player.getUuid(), current)) return null;
-            loadConfig();
-            if (serverBase == null) return null;
             String name = player.getName().getString(); // Entity#getName, authlib не трогаем
-            if (name == null || name.isEmpty() || name.length() > 16) return null;
+            if (name == null || name.isEmpty() || name.length() > 16) {
+                diag("?", "имя игрока не распознано");
+                return null;
+            }
+            // Трогаем только дефолтных Стивов: если сервер/ванилия уже дали настоящий скин — не мешаем.
+            if (!isDefaultSkin(player.getUuid(), current)) {
+                diag(name, "у игрока уже есть свой скин (не Стив) — не вмешиваюсь");
+                return null;
+            }
+            loadConfig();
+            if (serverBase == null) {
+                diag(name, "сервер скинов не задан (нет vertex-skin/config.json)");
+                return null;
+            }
+            diag(name, "это дефолтный Стив — запрашиваю сервер скинов " + serverBase);
 
             SkinTextures ready = resolved.get(name);
             if (ready != null) return ready;
@@ -121,16 +148,44 @@ public final class SkinService {
         }
     }
 
-    /** Дефолтный ли это скин (Steve/Alex из DefaultSkinHelper) — значит сервер не прислал текстуры. */
+    /**
+     * Дефолтный ли это скин (Steve/Alex из DefaultSkinHelper) — значит сервер не прислал текстуры.
+     * ПОЛНОСТЬЮ без прямых вызовов методов Minecraft: record-аксессоры и статический метод
+     * DefaultSkinHelper ищем рефлексией (на 1.21.11 прямые вызовы texture() падали NoSuchMethodError
+     * — intermediary-имена компонентов сменились, а молчаливый catch превращал это в «у игрока свой скин»).
+     * Сравниваем только «значимые» компоненты record'а (Identifier/String/enum) — Predicate-компоненты
+     * равны только по ссылке, их сравнивать нельзя.
+     */
     private static boolean isDefaultSkin(UUID uuid, SkinTextures current) throws Throwable {
         try {
-            Identifier def = DefaultSkinHelper.getSkinTextures(uuid).texture();
-            Identifier cur = current.texture();
-            return cur != null && cur.equals(def);
+            SkinTextures def = defaultSkinTextures(uuid);
+            if (def == null) return true; // DefaultSkinHelper не распознан — лучше попробовать достать скин (кэшируется), чем молча оставить Стива
+            RecordComponent[] comps = SkinTextures.class.getRecordComponents();
+            if (comps == null) return true;
+            for (RecordComponent rc : comps) {
+                Class<?> t = rc.getType();
+                if (t != Identifier.class && !t.isEnum() && t != String.class) continue;
+                Object a = rc.getAccessor().invoke(def);
+                Object b = rc.getAccessor().invoke(current);
+                if (!Objects.equals(a, b)) return false;
+            }
+            return true;
         } catch (Throwable t) {
-            // Не смогли сравнить — перебивать не рискуем.
-            return false;
+            diag("isDefaultSkin", "не смог сравнить с дефолтом: " + t + " — всё равно пробую сервер скинов");
+            return true;
         }
+    }
+
+    /** DefaultSkinHelper.getSkinTextures(UUID) через рефлексию — без привязки к intermediary-имени метода. */
+    private static SkinTextures defaultSkinTextures(UUID uuid) throws Exception {
+        for (Method m : DefaultSkinHelper.class.getMethods()) {
+            Class<?>[] p = m.getParameterTypes();
+            if (p.length == 1 && p[0] == UUID.class && SkinTextures.class.isAssignableFrom(m.getReturnType())) {
+                m.setAccessible(true);
+                return (SkinTextures) m.invoke(null, uuid);
+            }
+        }
+        return null;
     }
 
     /** Фоновый поток: качает PNG через наш сервер; текстуру регистрируем на render-потоке. */

@@ -32,7 +32,8 @@ public abstract class AbstractClientPlayerEntityMixin {
                 cir.setReturnValue(injected);
             }
         } catch (Throwable t) {
-            // Мост не должен никогда ронять игру — на любую несовместимость молчим.
+            // Мост не должен никогда ронять игру — на любую несовместимость молчим, но разово логируем.
+            SkinService.logMixinError(t);
         }
     }
 }
