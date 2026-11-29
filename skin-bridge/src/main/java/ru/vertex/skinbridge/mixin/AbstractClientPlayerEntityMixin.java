@@ -19,7 +19,9 @@ import ru.vertex.skinbridge.SkinService;
 @Mixin(AbstractClientPlayerEntity.class)
 public abstract class AbstractClientPlayerEntityMixin {
 
-    @Inject(method = "getSkinTextures", at = @At("HEAD"), cancellable = true)
+    // ВАЖНО: инжект на RETURN, а не HEAD. На HEAD cir.getReturnValue() ещё null (ваниль не посчитала
+    // текстуры), и resolve молча выходил по guard'у current == null — скины чужих не применялись совсем.
+    @Inject(method = "getSkinTextures", at = @At("RETURN"), cancellable = true)
     private void vertex$injectSkins(CallbackInfoReturnable<SkinTextures> cir) {
         AbstractClientPlayerEntity self = (AbstractClientPlayerEntity) (Object) this;
         try {

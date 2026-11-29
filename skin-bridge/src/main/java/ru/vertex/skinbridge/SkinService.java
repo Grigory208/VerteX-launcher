@@ -115,7 +115,8 @@ public final class SkinService {
      */
     public static SkinTextures resolve(AbstractClientPlayerEntity player, SkinTextures current) {
         try {
-            if (player == null || current == null) return null;
+            if (player == null) return null;
+            if (current == null) { diag("resolve", "ваниль не вернула текущие текстуры (current=null)"); return null; }
             if (player == MinecraftClient.getInstance().player) return null; // свой игрок — через local.png
             String name = player.getName().getString(); // Entity#getName, authlib не трогаем
             if (name == null || name.isEmpty() || name.length() > 16) {
