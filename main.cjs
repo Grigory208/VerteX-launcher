@@ -503,6 +503,123 @@ ipcMain.handle('scan-installed-versions', async (event, { gamePath }) => {
   return result;
 });
 
+// ── ☕ АВТО-JAVA: скачанный из интернета рантайм с автоподбором версии (Lunar-style) ──
+// Правило версий: MC 1.20.5+ → Java 21; 1.18–1.20.4 → 17; 1.17.x → 16; 1.16.5 и старше → 8.
+function requiredJavaMajorFor(mcVersion) {
+  const m = /^1\.(\d+)(?:\.(\d+))?/.exec(String(mcVersion || ''));
+  if (!m) return 8;
+  const minor = parseInt(m[1], 10);
+  const patch = m[2] ? parseInt(m[2], 10) : 0;
+  if (minor > 20 || (minor === 20 && patch >= 5)) return 21;
+  if (minor >= 18) return 17;
+  if (minor === 17) return 16;
+  return 8;
+}
+
+function findJavaExe(runtimeDir) {
+  const bin = path.join(runtimeDir, 'bin');
+  const names = process.platform === 'win32' ? ['javaw.exe', 'java.exe'] : ['java'];
+  for (const f of names) {
+    const p2 = path.join(bin, f);
+    if (fs.existsSync(p2)) return p2;
+  }
+  return null;
+}
+
+// Поиск javaw внутри распакованного рантайма (zip может содержать вложенную папку jdk-...)
+function findJavaExeDeep(root, depth = 0) {
+  const direct = findJavaExe(root);
+  if (direct) return direct;
+  if (depth > 3) return null;
+  let entries = [];
+  try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch (_) { return null; }
+  for (const e of entries) {
+    if (e.isDirectory()) {
+      const found = findJavaExeDeep(path.join(root, e.name), depth + 1);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+function downloadTo(url, dest, redirects = 0) {
+  return new Promise((resolve, reject) => {
+    if (redirects > 5) return reject(new Error('слишком много редиректов'));
+    https.get(url, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        res.resume();
+        return downloadTo(res.headers.location, dest, redirects + 1);
+      }
+      if (res.statusCode !== 200) { res.resume(); return reject(new Error('HTTP ' + res.statusCode)); }
+      const out = fs.createWriteStream(dest);
+      res.pipe(out);
+      out.on('finish', () => out.close(() => resolve(dest)));
+      out.on('error', reject);
+    }).on('error', reject);
+  });
+}
+
+/**
+ * Возвращает путь к javaw/java: 1) ручной путь из настроек — приоритет;
+ * 2) свой скачанный рантайм нужной версии (кэш в <gameDir>/runtimes/temurin-<major>);
+ * 3) если скачать не вышло — системный javaw (старое поведение).
+ */
+async function ensureJavaRuntime(mcVersion, manualPath, gameDirectory) {
+  if (manualPath && manualPath.trim() !== '') {
+    console.log('[BACKEND] ☕ Java: использую ручной путь из настроек.');
+    return manualPath.trim();
+  }
+  const major = requiredJavaMajorFor(mcVersion);
+  const runtimesRoot = path.join(gameDirectory, 'runtimes');
+  const runtimeDir = path.join(runtimesRoot, 'temurin-' + major);
+  const cached = fs.existsSync(runtimeDir) ? findJavaExeDeep(runtimeDir) : null;
+  if (cached) {
+    console.log(`[BACKEND] ☕ Java: для ${mcVersion} нужна Java ${major} — использую свой рантайм ${cached}`);
+    return cached;
+  }
+  console.log(`[BACKEND] ☕ Java: для ${mcVersion} нужна Java ${major} — скачиваю Temurin ${major} (один раз)...`);
+  try {
+    const apiUrl = `https://api.adoptium.net/v3/assets/latest/${major}/hotspot?architecture=x64&image_type=jdk&os=windows&vendor=eclipse`;
+    const raw = await new Promise((resolve, reject) => {
+      https.get(apiUrl, (res) => {
+        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+          https.get(res.headers.location, (r2) => {
+            let b = ''; r2.on('data', (c) => b += c); r2.on('end', () => resolve(b));
+          }).on('error', reject);
+          res.resume();
+          return;
+        }
+        let b = ''; res.on('data', (c) => b += c); res.on('end', () => resolve(b));
+      }).on('error', reject);
+    });
+    const assets = JSON.parse(raw);
+    const asset = Array.isArray(assets) ? assets.find(a => a?.binary?.package?.link) : null;
+    if (!asset) throw new Error('Adoptium не отдал ссылку на JDK ' + major);
+    const zipUrl = asset.binary.package.link;
+    console.log(`[BACKEND] ⬇️  Скачиваю Java ${major}: ${asset.binary.package.name}...`);
+    fs.mkdirSync(runtimesRoot, { recursive: true });
+    const zipPath = path.join(runtimesRoot, 'temurin-' + major + '.zip');
+    await downloadTo(zipUrl, zipPath);
+    const sizeMb = (fs.statSync(zipPath).size / (1024 * 1024)).toFixed(1);
+    console.log(`[BACKEND] ✅ Скачано (${sizeMb} МБ), распаковываю...`);
+    fs.mkdirSync(runtimeDir, { recursive: true });
+    // Windows 10 1803+ умеет tar -xf *.zip; на случай отсутствия — adm-zip.
+    try {
+      execSync(`tar -xf "${zipPath}" -C "${runtimeDir}"`, { stdio: 'ignore' });
+    } catch (_) {
+      new AdmZip(zipPath).extractAllTo(runtimeDir, true);
+    }
+    fs.unlinkSync(zipPath);
+    const javaExe = findJavaExeDeep(runtimeDir);
+    if (!javaExe) throw new Error('javaw не найден после распаковки');
+    console.log(`[BACKEND] ✅ Java ${major} готова: ${javaExe}`);
+    return javaExe;
+  } catch (e) {
+    console.error(`[BACKEND] ⚠️  Авто-Java ${major} не удалась (${e.message}) — запускаю системным javaw.`);
+    return 'javaw';
+  }
+}
+
 ipcMain.handle('launch-minecraft', async (event, args) => {
   if (gameProcess) return { success: false, error: 'Игра уже запущена!' };
 
@@ -512,7 +629,7 @@ ipcMain.handle('launch-minecraft', async (event, args) => {
   let launchDir = gameDirectory;
   if (importedPackName) launchDir = path.join(gameDirectory, 'versions', importedPackName);
 
-  const targetJavaPath = javaPath && javaPath.trim() !== '' ? javaPath : 'javaw';
+  const targetJavaPath = await ensureJavaRuntime(version, javaPath, gameDirectory);
   const javaExec = process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, 'bin', 'java.exe') : 'java';
 
   let loaderModule = vanilla;
