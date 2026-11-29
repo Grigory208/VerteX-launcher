@@ -41,9 +41,9 @@ function getInstalledMcVersions(): InstalledMCVersion[] {
 function readLauncherSettings() {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return { memoryMb: 4096, javaPath: '', javaArgs: '', gamePath: '' };
+    if (!raw) return { memoryMb: 4096, javaFlavor: 'graalvm', javaPath: '', javaArgs: '', gamePath: '' };
     return JSON.parse(raw);
-  } catch { return { memoryMb: 4096, javaPath: '', javaArgs: '', gamePath: '' }; }
+  } catch { return { memoryMb: 4096, javaFlavor: 'graalvm', javaPath: '', javaArgs: '', gamePath: '' }; }
 }
 
 export function PlayView({ auth, onInstalledChange }: PlayViewProps) {
@@ -382,7 +382,7 @@ export function PlayView({ auth, onInstalledChange }: PlayViewProps) {
         version: mcVersion, username: displayName,
         memory: selectedModpack ? packMemory : (settings.memoryMb || 4096),
         loader: currentLoader, loaderVersion: loaderVersionToPass,
-        javaPath: settings.javaPath, javaArgs: selectedModpack ? packJavaArgs : settings.javaArgs,
+        javaPath: settings.javaPath, javaFlavor: settings.javaFlavor || 'graalvm', javaArgs: selectedModpack ? packJavaArgs : settings.javaArgs,
         gamePath: settings.gamePath,
         importedPackName: importedPackName,
         skinUrl: skinUrl

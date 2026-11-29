@@ -24,7 +24,7 @@ let gameProcess = null;
 let pendingDeepLink = null;
 
 const SETTINGS_FILE = path.join(app.getPath('userData'), 'launcher-settings.json');
-const DEFAULT_SETTINGS = { maxStorageGb: 50, gamePath: '' };
+const DEFAULT_SETTINGS = { maxStorageGb: 50, gamePath: '', javaFlavor: 'graalvm' };
 
 function getGameDirectory(customPath) {
   return customPath && customPath.trim() !== '' ? customPath : path.join(app.getPath('userData'), 'minecraft');
@@ -503,8 +503,11 @@ ipcMain.handle('scan-installed-versions', async (event, { gamePath }) => {
   return result;
 });
 
-// ── ☕ АВТО-JAVA: скачанный из интернета рантайм с автоподбором версии (Lunar-style) ──
-// Правило версий: MC 1.20.5+ → Java 21; 1.18–1.20.4 → 17; 1.17.x → 16; 1.16.5 и старше → 8.
+// ── ☕ JAVA: авто-установка рантаймов из интернета (Lunar-style) ──
+// javaFlavor: 'graalvm' — «игровая» GraalVM CE (быстрее прогрев JIT, меньше микрофризов),
+//             'temurin' — обычная OpenJDK, 'system' — системный javaw.
+// Ручной путь javaPath из настроек всегда в приоритете. Правила версий:
+// MC 1.20.5+ → Java 21; 1.18–1.20.4 → 17; 1.17.x → 16; 1.16.5 и старше → 8.
 function requiredJavaMajorFor(mcVersion) {
   const m = /^1\.(\d+)(?:\.(\d+))?/.exec(String(mcVersion || ''));
   if (!m) return 8;
@@ -559,61 +562,102 @@ function downloadTo(url, dest, redirects = 0) {
   });
 }
 
+function httpsGetText(url) {
+  return new Promise((resolve, reject) => {
+    const follow = (u, n) => {
+      if (n > 5) return reject(new Error('слишком много редиректов'));
+      https.get(u, { headers: { 'User-Agent': 'VerteX-Launcher' } }, (res) => {
+        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+          res.resume();
+          return follow(res.headers.location, n + 1);
+        }
+        let b = '';
+        res.on('data', (c) => b += c);
+        res.on('end', () => res.statusCode === 200 ? resolve(b) : reject(new Error('HTTP ' + res.statusCode)));
+      }).on('error', reject);
+    };
+    follow(url, 0);
+  });
+}
+
+// Скачивание zip-рантайма, распаковка (tar из Win10, fallback adm-zip) и поиск javaw.
+async function installRuntime(zipUrl, runtimeDir, label) {
+  fs.mkdirSync(path.dirname(runtimeDir), { recursive: true });
+  const zipPath = runtimeDir + '.zip';
+  console.log(`[BACKEND] ⬇️  Скачиваю ${label}...`);
+  await downloadTo(zipUrl, zipPath);
+  const sizeMb = (fs.statSync(zipPath).size / (1024 * 1024)).toFixed(1);
+  console.log(`[BACKEND] ✅ Скачано (${sizeMb} МБ), распаковываю...`);
+  fs.mkdirSync(runtimeDir, { recursive: true });
+  try {
+    execSync(`tar -xf "${zipPath}" -C "${runtimeDir}"`, { stdio: 'ignore' });
+  } catch (_) {
+    new AdmZip(zipPath).extractAllTo(runtimeDir, true);
+  }
+  try { fs.unlinkSync(zipPath); } catch (_) {}
+  const javaExe = findJavaExeDeep(runtimeDir);
+  if (!javaExe) throw new Error('javaw не найден после распаковки');
+  console.log(`[BACKEND] ✅ ${label} готова: ${javaExe}`);
+  return javaExe;
+}
+
+// «Игровая» GraalVM CE: ищем релиз, у которого есть сборка под нужную мажорную версию (windows-x64).
+async function graalVmDownloadUrl(major) {
+  const data = JSON.parse(await httpsGetText('https://api.github.com/repos/graalvm/graalvm-ce-builds/releases?per_page=40'));
+  for (const rel of Array.isArray(data) ? data : []) {
+    const asset = (rel.assets || []).find(a => a.name
+      && a.name.startsWith('graalvm-community-jdk-' + major + '.')
+      && a.name.endsWith('_windows-x64_bin.zip')
+      && a.browser_download_url);
+    if (asset) return { url: asset.browser_download_url, name: asset.name };
+  }
+  return null;
+}
+
 /**
- * Возвращает путь к javaw/java: 1) ручной путь из настроек — приоритет;
- * 2) свой скачанный рантайм нужной версии (кэш в <gameDir>/runtimes/temurin-<major>);
- * 3) если скачать не вышло — системный javaw (старое поведение).
+ * Путь к javaw/java: 1) ручной путь; 2) flavor system → системный javaw;
+ * 3) GraalVM CE нужной версии (кэш <gameDir>/runtimes/graalvm-<major>);
+ * 4) обычная Temurin (кэш <gameDir>/runtimes/temurin-<major>); 5) системный javaw.
  */
-async function ensureJavaRuntime(mcVersion, manualPath, gameDirectory) {
+async function ensureJavaRuntime(mcVersion, manualPath, gameDirectory, flavor) {
   if (manualPath && manualPath.trim() !== '') {
     console.log('[BACKEND] ☕ Java: использую ручной путь из настроек.');
     return manualPath.trim();
   }
+  if (flavor === 'system') {
+    console.log('[BACKEND] ☕ Java: использую системный javaw.');
+    return 'javaw';
+  }
   const major = requiredJavaMajorFor(mcVersion);
   const runtimesRoot = path.join(gameDirectory, 'runtimes');
-  const runtimeDir = path.join(runtimesRoot, 'temurin-' + major);
-  const cached = fs.existsSync(runtimeDir) ? findJavaExeDeep(runtimeDir) : null;
+  // GraalVM CE существует только для Java 17+; для 8/16 сразу обычная Temurin.
+  if (flavor !== 'temurin' && major >= 17) {
+    const dir = path.join(runtimesRoot, 'graalvm-' + major);
+    const cached = fs.existsSync(dir) ? findJavaExeDeep(dir) : null;
+    if (cached) {
+      console.log(`[BACKEND] 🎮 Java: для ${mcVersion} нужна Java ${major} — использую игровую GraalVM: ${cached}`);
+      return cached;
+    }
+    try {
+      const found = await graalVmDownloadUrl(major);
+      if (found) return await installRuntime(found.url, dir, `игровую Java GraalVM ${major} (${found.name})`);
+      console.warn(`[BACKEND] ⚠️  GraalVM ${major} не нашлась на GitHub — беру обычную Temurin.`);
+    } catch (e) {
+      console.warn(`[BACKEND] ⚠️  GraalVM ${major} не удалась (${e.message}) — беру обычную Temurin.`);
+    }
+  }
+  const dir = path.join(runtimesRoot, 'temurin-' + major);
+  const cached = fs.existsSync(dir) ? findJavaExeDeep(dir) : null;
   if (cached) {
     console.log(`[BACKEND] ☕ Java: для ${mcVersion} нужна Java ${major} — использую свой рантайм ${cached}`);
     return cached;
   }
-  console.log(`[BACKEND] ☕ Java: для ${mcVersion} нужна Java ${major} — скачиваю Temurin ${major} (один раз)...`);
   try {
     const apiUrl = `https://api.adoptium.net/v3/assets/latest/${major}/hotspot?architecture=x64&image_type=jdk&os=windows&vendor=eclipse`;
-    const raw = await new Promise((resolve, reject) => {
-      https.get(apiUrl, (res) => {
-        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-          https.get(res.headers.location, (r2) => {
-            let b = ''; r2.on('data', (c) => b += c); r2.on('end', () => resolve(b));
-          }).on('error', reject);
-          res.resume();
-          return;
-        }
-        let b = ''; res.on('data', (c) => b += c); res.on('end', () => resolve(b));
-      }).on('error', reject);
-    });
-    const assets = JSON.parse(raw);
+    const assets = JSON.parse(await httpsGetText(apiUrl));
     const asset = Array.isArray(assets) ? assets.find(a => a?.binary?.package?.link) : null;
     if (!asset) throw new Error('Adoptium не отдал ссылку на JDK ' + major);
-    const zipUrl = asset.binary.package.link;
-    console.log(`[BACKEND] ⬇️  Скачиваю Java ${major}: ${asset.binary.package.name}...`);
-    fs.mkdirSync(runtimesRoot, { recursive: true });
-    const zipPath = path.join(runtimesRoot, 'temurin-' + major + '.zip');
-    await downloadTo(zipUrl, zipPath);
-    const sizeMb = (fs.statSync(zipPath).size / (1024 * 1024)).toFixed(1);
-    console.log(`[BACKEND] ✅ Скачано (${sizeMb} МБ), распаковываю...`);
-    fs.mkdirSync(runtimeDir, { recursive: true });
-    // Windows 10 1803+ умеет tar -xf *.zip; на случай отсутствия — adm-zip.
-    try {
-      execSync(`tar -xf "${zipPath}" -C "${runtimeDir}"`, { stdio: 'ignore' });
-    } catch (_) {
-      new AdmZip(zipPath).extractAllTo(runtimeDir, true);
-    }
-    fs.unlinkSync(zipPath);
-    const javaExe = findJavaExeDeep(runtimeDir);
-    if (!javaExe) throw new Error('javaw не найден после распаковки');
-    console.log(`[BACKEND] ✅ Java ${major} готова: ${javaExe}`);
-    return javaExe;
+    return await installRuntime(asset.binary.package.link, dir, `Java ${major} (${asset.binary.package.name})`);
   } catch (e) {
     console.error(`[BACKEND] ⚠️  Авто-Java ${major} не удалась (${e.message}) — запускаю системным javaw.`);
     return 'javaw';
@@ -629,7 +673,7 @@ ipcMain.handle('launch-minecraft', async (event, args) => {
   let launchDir = gameDirectory;
   if (importedPackName) launchDir = path.join(gameDirectory, 'versions', importedPackName);
 
-  const targetJavaPath = await ensureJavaRuntime(version, javaPath, gameDirectory);
+  const targetJavaPath = await ensureJavaRuntime(version, javaPath, gameDirectory, args.javaFlavor);
   const javaExec = process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, 'bin', 'java.exe') : 'java';
 
   let loaderModule = vanilla;

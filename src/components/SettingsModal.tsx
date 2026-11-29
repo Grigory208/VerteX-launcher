@@ -9,12 +9,13 @@ interface SettingsModalProps {
 interface LauncherSettings {
   maxStorageGb: number;
   gamePath: string;
+  javaFlavor: string;
   javaPath: string;
   memoryMb: number;
   javaArgs: string;
 }
 
-const DEFAULT_SETTINGS: LauncherSettings = { maxStorageGb: 50, gamePath: '', javaPath: '', memoryMb: 4096, javaArgs: '' };
+const DEFAULT_SETTINGS: LauncherSettings = { maxStorageGb: 50, gamePath: '', javaFlavor: 'graalvm', javaPath: '', memoryMb: 4096, javaArgs: '' };
 const SETTINGS_KEY = 'vertex-launcher-settings';
 
 function readSettings(): LauncherSettings {
@@ -25,6 +26,7 @@ function readSettings(): LauncherSettings {
     return {
       maxStorageGb: typeof parsed.maxStorageGb === 'number' ? parsed.maxStorageGb : DEFAULT_SETTINGS.maxStorageGb,
       gamePath: typeof parsed.gamePath === 'string' ? parsed.gamePath : DEFAULT_SETTINGS.gamePath,
+      javaFlavor: typeof parsed.javaFlavor === 'string' ? parsed.javaFlavor : DEFAULT_SETTINGS.javaFlavor,
       javaPath: typeof parsed.javaPath === 'string' ? parsed.javaPath : DEFAULT_SETTINGS.javaPath,
       memoryMb: typeof parsed.memoryMb === 'number' ? parsed.memoryMb : DEFAULT_SETTINGS.memoryMb,
       javaArgs: typeof parsed.javaArgs === 'string' ? parsed.javaArgs : DEFAULT_SETTINGS.javaArgs,
@@ -142,8 +144,17 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
             </div>
             <div className="space-y-4">
               <div>
-                <label className="block text-xs text-launcher-muted mb-1.5 uppercase tracking-wide">Путь к Java</label>
-                <input type="text" value={settings.javaPath} onChange={(event) => setSettings((current) => ({ ...current, javaPath: event.target.value }))} className="w-full bg-launcher-bg border border-launcher-border rounded-lg px-4 py-2.5 text-sm text-launcher-text focus:border-launcher-primary focus:outline-none transition-colors font-mono" placeholder="Использовать встроенную Java" />
+                <label className="block text-xs text-launcher-muted mb-1.5 uppercase tracking-wide">Тип Java</label>
+                <select value={settings.javaFlavor || 'graalvm'} onChange={(event) => setSettings((current) => ({ ...current, javaFlavor: event.target.value }))} className="w-full bg-launcher-bg border border-launcher-border rounded-lg px-4 py-2.5 text-sm text-launcher-text focus:border-launcher-primary focus:outline-none">
+                  <option value="graalvm">🎮 Игровая Java (GraalVM) — авто, скачается сама (быстрее запуск, меньше фризов)</option>
+                  <option value="temurin">☕ Обычная Java (Temurin) — авто, скачается сама</option>
+                  <option value="system">🖥 Системная Java (установленная в Windows)</option>
+                </select>
+                <p className="text-xs text-launcher-muted mt-1">Нужная версия (8/16/17/21) подберётся автоматически под версию Minecraft.</p>
+              </div>
+              <div>
+                <label className="block text-xs text-launcher-muted mb-1.5 uppercase tracking-wide">Свой путь к Java (необязательно, приоритет над авто)</label>
+                <input type="text" value={settings.javaPath} onChange={(event) => setSettings((current) => ({ ...current, javaPath: event.target.value }))} className="w-full bg-launcher-bg border border-launcher-border rounded-lg px-4 py-2.5 text-sm text-launcher-text focus:border-launcher-primary focus:outline-none transition-colors font-mono" placeholder="Например: C:\\Program Files\\Java\\jdk-21\\bin\\javaw.exe" />
               </div>
               <div>
                 <label className="flex items-center gap-2 text-xs text-launcher-muted mb-1.5 uppercase tracking-wide"><MemoryStick className="w-3.5 h-3.5" /> Выделяемая память</label>
