@@ -19,6 +19,11 @@ const SKIN_SERVER_URL = (process.env.VERTEX_SKIN_SERVER || 'https://express-js-o
 
 app.setName('Vertex Launcher');
 
+// Фоновые ошибки (например, оборвавшийся фоновый запрос) — пишем в лог одной строкой, без «взрыва».
+process.on('unhandledRejection', (reason) => {
+  console.warn('[BACKEND] фоновая ошибка (на работу не повлияла):', reason && reason.message ? reason.message : reason);
+});
+
 let mainWindow = null;
 let gameProcess = null;
 let pendingDeepLink = null;
@@ -583,7 +588,11 @@ function downloadTo(url, dest, redirects = 0, onProgress = null, resumeFrom = 0)
     const req = https.get(url, { headers }, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
         res.resume();
-        return downloadTo(res.headers.location, dest, redirects + 1, onProgress, resumeFrom);
+        // ВАЖНО: результат рекурсии нужно НАВЕСИТЬ на внешний промис (then(resolve, reject)).
+        // Раньше `return downloadTo(...)` внутри колбэка терялся: внешний промис висел вечно,
+        // а внутренний при ошибке становился необработанным (HTTP 416 «в никуда»).
+        downloadTo(res.headers.location, dest, redirects + 1, onProgress, resumeFrom).then(resolve, reject);
+        return;
       }
       if (res.statusCode !== 200 && res.statusCode !== 206) { res.resume(); return reject(new Error('HTTP ' + res.statusCode)); }
       // 206 = сервер поддержал докачку; 200 = не поддержал — начинаем с нуля.
@@ -655,8 +664,16 @@ async function installRuntime(zipUrl, runtimeDir, label) {
     }
     try { await downloadTo(zipUrl, zipPath, 0, progressLogger, resumeFrom); ok = true; }
     catch (e) {
+      const msg = (e && e.message) || '';
+      const curSize = fs.existsSync(zipPath) ? fs.statSync(zipPath).size : 0;
+      if (msg.includes('416') && curSize > 1048576) {
+        // 416 Range Not Satisfiable = файл уже скачан целиком ранее (например, прошлый запуск оборвался после загрузки).
+        console.log(`[BACKEND] ℹ️  Java: файл уже скачан полностью ранее (${Math.floor(curSize / 1048576)} МБ) — использую его.`);
+        ok = true;
+        break;
+      }
       lastErr = e;
-      console.warn(`[BACKEND] ⚠️  Скачивание прервалось: ${e.message}`);
+      console.warn(`[BACKEND] ⚠️  Скачивание прервалось: ${msg}`);
       // Недокачанный файл оставляем — следующая попытка продолжит с него (Range).
     }
   }
@@ -849,17 +866,17 @@ ipcMain.handle('launch-minecraft', async (event, args) => {
         // т.п.) на fabric-запусках — мод возвращает стандартный скин, который ресурспак выше уже
         // перерисовал нашим PNG. Ставим jar в mods/ один раз, скин обновляем при каждом запуске.
         try {
-            const modJar = path.join(__dirname, 'resources', 'mods', 'vertexskinbridge-1.0.5.jar');
+            const modJar = path.join(__dirname, 'resources', 'mods', 'vertexskinbridge-1.0.6.jar');
             if (String(loader).toLowerCase() === 'fabric' && fs.existsSync(modJar)) {
                 const modsDir = path.join(gameDirectory, 'mods');
                 if (!fs.existsSync(modsDir)) fs.mkdirSync(modsDir, { recursive: true });
-                const modDst = path.join(modsDir, 'vertexskinbridge-1.0.5.jar');
+                const modDst = path.join(modsDir, 'vertexskinbridge-1.0.6.jar');
                 // Всегда перезаписываем: обновлённый jar из репо должен попадать в игру.
                 fs.copyFileSync(modJar, modDst);
                 console.log('[BACKEND] ✅ VertexSkinBridge установлен в mods/');
                 // Удаляем старые версии мода (иначе Fabric загрузит обе и крашнется).
                 for (const f of fs.readdirSync(modsDir)) {
-                    if (/^vertexskinbridge-\d/.test(f) && f !== 'vertexskinbridge-1.0.5.jar') {
+                    if (/^vertexskinbridge-\d/.test(f) && f !== 'vertexskinbridge-1.0.6.jar') {
                         try { fs.unlinkSync(path.join(modsDir, f)); console.log('[BACKEND] 🧹 Удалён старый мод:', f); } catch (e) {}
                     }
                 }

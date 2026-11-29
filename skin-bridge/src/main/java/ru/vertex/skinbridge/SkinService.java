@@ -220,12 +220,86 @@ public final class SkinService {
         }
     }
 
+    /**
+     * Версионно-устойчивое создание текстуры из NativeImage. Прямой вызов
+     * new NativeImageBackedTexture(image) на новых версиях (1.21.11) падает
+     * NoSuchMethodError 'void net.minecraft.class_1043.<init>(net.minecraft.class_1011)' —
+     * конструктор сменил сигнатуру. Ищем подходящий конструктор рефлексией.
+     */
+    private static Object createTexture(NativeImage image) {
+        Class<?> clazz = NativeImageBackedTexture.class;
+        // 1) конструктор с одним параметром, принимающим NativeImage.
+        for (Constructor<?> c : clazz.getDeclaredConstructors()) {
+            Class<?>[] p = c.getParameterTypes();
+            if (p.length == 1 && p[0].isAssignableFrom(image.getClass())) {
+                try { c.setAccessible(true); return c.newInstance(image); } catch (Throwable ignored) {}
+            }
+        }
+        // 2) конструктор (NativeImage, boolean) — появляется в новых версиях.
+        for (Constructor<?> c : clazz.getDeclaredConstructors()) {
+            Class<?>[] p = c.getParameterTypes();
+            if (p.length == 2 && p[0].isAssignableFrom(image.getClass()) && p[1] == boolean.class) {
+                try {
+                    c.setAccessible(true);
+                    try { return c.newInstance(image, Boolean.FALSE); } catch (Throwable e1) {
+                        return c.newInstance(image, Boolean.TRUE);
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }
+        // 3) конструктор без аргументов + метод с одним параметром NativeImage (setImage/upload).
+        for (Constructor<?> c : clazz.getDeclaredConstructors()) {
+            if (c.getParameterTypes().length != 0) continue;
+            try {
+                c.setAccessible(true);
+                Object tex = c.newInstance();
+                for (Method m : clazz.getMethods()) {
+                    Class<?>[] mp = m.getParameterTypes();
+                    if (mp.length == 1 && mp[0].isAssignableFrom(image.getClass())) {
+                        m.setAccessible(true);
+                        m.invoke(tex, image);
+                        return tex;
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+        return null;
+    }
+
+    /** Рефлексивный registerDynamicTexture(String, текстура): сигнатура тоже меняется между версиями. */
+    private static Identifier registerDynamic(Object texture) {
+        try {
+            Object tm = MinecraftClient.getInstance().getTextureManager();
+            Class<?> texClass = texture.getClass();
+            for (Method m : tm.getClass().getMethods()) {
+                Class<?>[] p = m.getParameterTypes();
+                if (p.length == 2 && p[0] == String.class && p[1].isAssignableFrom(texClass)
+                        && m.getReturnType() == Identifier.class) {
+                    m.setAccessible(true);
+                    return (Identifier) m.invoke(tm, "vertexskinbridge", texture);
+                }
+            }
+        } catch (Throwable t) {
+            VertexSkinBridgeClient.LOGGER.warn("[VertexSkinBridge] registerDynamicTexture не удался: {}", t.toString());
+        }
+        return null;
+    }
+
     /** Только render-поток: GL-текстуры нельзя создавать из фоновых потоков. */
     private static void apply(String name, SkinTextures template, NativeImage image, String modelHeader) {
         try {
-            NativeImageBackedTexture texture = new NativeImageBackedTexture(image);
-            Identifier id = MinecraftClient.getInstance().getTextureManager()
-                    .registerDynamicTexture("vertexskinbridge", texture);
+            Object texture = createTexture(image);
+            if (texture == null) {
+                failed.put(name, System.currentTimeMillis());
+                VertexSkinBridgeClient.LOGGER.warn("[VertexSkinBridge] скин {} не применён: не нашёл подходящий конструктор текстуры в этой версии MC", name);
+                return;
+            }
+            Identifier id = registerDynamic(texture);
+            if (id == null) {
+                failed.put(name, System.currentTimeMillis());
+                VertexSkinBridgeClient.LOGGER.warn("[VertexSkinBridge] скин {} не применён: не нашёл registerDynamicTexture в этой версии MC", name);
+                return;
+            }
             boolean slim = "slim".equalsIgnoreCase(modelHeader);
             SkinTextures patched = withTextureAndModel(template, id, slim);
             if (patched == null) {
