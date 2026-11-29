@@ -575,20 +575,31 @@ function findJavaExeDeep(root, depth = 0) {
   return null;
 }
 
-function downloadTo(url, dest, redirects = 0, onProgress = null) {
+function downloadTo(url, dest, redirects = 0, onProgress = null, resumeFrom = 0) {
   return new Promise((resolve, reject) => {
     if (redirects > 5) return reject(new Error('слишком много редиректов'));
-    const req = https.get(url, (res) => {
+    // Докачка: если файл уже частично скачан — просим сервер продолжить с этого места (Range).
+    const headers = resumeFrom > 0 ? { Range: 'bytes=' + resumeFrom + '-' } : {};
+    const req = https.get(url, { headers }, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
         res.resume();
-        return downloadTo(res.headers.location, dest, redirects + 1, onProgress);
+        return downloadTo(res.headers.location, dest, redirects + 1, onProgress, resumeFrom);
       }
-      if (res.statusCode !== 200) { res.resume(); return reject(new Error('HTTP ' + res.statusCode)); }
-      const total = parseInt(res.headers['content-length'] || '0', 10);
-      let got = 0;
-      // Если 60 секунд не приходит ни байта — считаем загрузку зависшей и рвём её (снаружи будет повтор).
-      req.setTimeout(60000, () => req.destroy(new Error('нет данных 60 секунд — соединение зависло')));
-      const out = fs.createWriteStream(dest);
+      if (res.statusCode !== 200 && res.statusCode !== 206) { res.resume(); return reject(new Error('HTTP ' + res.statusCode)); }
+      // 206 = сервер поддержал докачку; 200 = не поддержал — начинаем с нуля.
+      let already = resumeFrom;
+      if (res.statusCode === 206) {
+        const m = /^bytes (\d+)-/.exec(res.headers['content-range'] || '');
+        if (m) already = parseInt(m[1], 10);
+      } else {
+        already = 0;
+        try { fs.truncateSync(dest, 0); } catch (_) {}
+      }
+      const total = already + parseInt(res.headers['content-length'] || '0', 10);
+      let got = already;
+      // Если 45 секунд не приходит ни байта — считаем загрузку зависшей и рвём её (снаружи будет докачка с этого места).
+      req.setTimeout(45000, () => req.destroy(new Error('нет данных 45 секунд — соединение зависло')));
+      const out = fs.createWriteStream(dest, { flags: res.statusCode === 206 ? 'a' : 'w' });
       res.on('data', (c) => { got += c.length; if (onProgress) { try { onProgress(got, total); } catch (_) {} } });
       res.pipe(out);
       out.on('finish', () => out.close(() => resolve(dest)));
@@ -632,21 +643,27 @@ async function installRuntime(zipUrl, runtimeDir, label) {
     if (total > 0) console.log(`[BACKEND] ⬇️  Java: ${mb} / ${(total / 1048576).toFixed(0)} МБ (${Math.round((got / total) * 100)}%)...`);
     else console.log(`[BACKEND] ⬇️  Java: ${mb} МБ...`);
   };
-  // 3 попытки: если обрыв/зависание — стираем недокачанный файл и качаем заново.
+  // До 5 попыток: обрыв/зависание — НЕ стираем скачанное, а докачиваем с места обрыва (Range).
   let ok = false, lastErr = null;
-  for (let attempt = 1; attempt <= 3 && !ok; attempt++) {
+  for (let attempt = 1; attempt <= 5 && !ok; attempt++) {
+    let resumeFrom = 0;
+    try { resumeFrom = fs.existsSync(zipPath) ? fs.statSync(zipPath).size : 0; } catch (_) { resumeFrom = 0; }
     if (attempt > 1) {
-      console.log(`[BACKEND] 🔁 Повторная попытка ${attempt}/3...`);
+      if (resumeFrom > 0) console.log(`[BACKEND] 🔁 Докачиваю с ${Math.floor(resumeFrom / 1048576)} МБ (попытка ${attempt}/5)...`);
+      else console.log(`[BACKEND] 🔁 Повторная попытка ${attempt}/5...`);
       await new Promise((r) => setTimeout(r, 1500));
     }
-    try { await downloadTo(zipUrl, zipPath, 0, progressLogger); ok = true; }
+    try { await downloadTo(zipUrl, zipPath, 0, progressLogger, resumeFrom); ok = true; }
     catch (e) {
       lastErr = e;
       console.warn(`[BACKEND] ⚠️  Скачивание прервалось: ${e.message}`);
-      try { fs.unlinkSync(zipPath); } catch (_) {}
+      // Недокачанный файл оставляем — следующая попытка продолжит с него (Range).
     }
   }
-  if (!ok) throw new Error(`скачивание не удалось: ${lastErr ? lastErr.message : 'причина неизвестна'}`);
+  if (!ok) {
+    try { fs.unlinkSync(zipPath); } catch (_) {}
+    throw new Error(`скачивание не удалось: ${lastErr ? lastErr.message : 'причина неизвестна'}`);
+  }
   const sizeMb = (fs.statSync(zipPath).size / (1024 * 1024)).toFixed(1);
   console.log(`[BACKEND] ✅ Скачано (${sizeMb} МБ), распаковываю...`);
   fs.mkdirSync(runtimeDir, { recursive: true });
@@ -901,8 +918,20 @@ ipcMain.handle('install-loader', async (event, args) => {
   else if (loader === 'forge') loaderModule = forge;
   else if (loader === 'neoforge') loaderModule = neoforge;
   try {
-    await loaderModule.getMCLCLaunchConfig({ gameVersion: version, rootPath: gameDirectory });
-    return { success: true };
+    // 3 попытки: здесь MCLC сам качает загрузчик с серверов Fabric/Forge — сетевой обрыв даёт
+    // «Client network socket disconnected before secure TLS connection was established». Повтор лечит.
+    let lastErr;
+    for (let i = 1; i <= 3; i++) {
+      try {
+        await loaderModule.getMCLCLaunchConfig({ gameVersion: version, rootPath: gameDirectory });
+        return { success: true };
+      } catch (err) {
+        lastErr = err;
+        console.warn(`[BACKEND] ⚠️  Установка загрузчика не удалась (попытка ${i}/3): ${err.message}`);
+        if (i < 3) await new Promise((r) => setTimeout(r, 1500 * i));
+      }
+    }
+    return { success: false, error: `не удалось скачать загрузчик после 3 попыток: ${lastErr ? lastErr.message : 'причина неизвестна'}` };
   } catch (err) { return { success: false, error: err.message }; }
 });
 
@@ -916,7 +945,19 @@ ipcMain.handle('install-custom-modpack', async (event, { mods, mcVersion, loader
     else if (loader === 'quilt') loaderModule = quilt;
     else if (loader === 'forge') loaderModule = forge;
     else if (loader === 'neoforge') loaderModule = neoforge;
-    await loaderModule.getMCLCLaunchConfig({ gameVersion: mcVersion, rootPath: gameDirectory });
+    let lastLoaderErr;
+    for (let i = 1; i <= 3; i++) {
+      try {
+        await loaderModule.getMCLCLaunchConfig({ gameVersion: mcVersion, rootPath: gameDirectory });
+        lastLoaderErr = null;
+        break;
+      } catch (err) {
+        lastLoaderErr = err;
+        console.warn(`[BACKEND] ⚠️  Установка загрузчика не удалась (попытка ${i}/3): ${err.message}`);
+        if (i < 3) await new Promise((r) => setTimeout(r, 1500 * i));
+      }
+    }
+    if (lastLoaderErr) throw lastLoaderErr;
     for (const mod of mods) {
       try {
         if (mod.download_url) {
@@ -1075,14 +1116,19 @@ ipcMain.handle('install-modpack', async (event, { url, gamePath }) => {
 });
 
 ipcMain.handle('fetch-mojang-versions', async () => {
-  try {
-    const response = await fetch('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json');
-    if (!response.ok) throw new Error(`Mojang API error: ${response.status}`);
-    return (await response.json()).versions;
-  } catch (error) {
-    console.log('[BACKEND] Не удалось обновить список версий Mojang.');
-    return [];
+  // 3 попытки: сеть бывает дёрганой, а список версий нужен для установки игры.
+  for (let i = 1; i <= 3; i++) {
+    try {
+      const response = await fetch('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json');
+      if (!response.ok) throw new Error(`Mojang API error: ${response.status}`);
+      return (await response.json()).versions;
+    } catch (error) {
+      console.warn(`[BACKEND] Не удалось обновить список версий Mojang (попытка ${i}/3): ${error.message}`);
+      if (i < 3) await new Promise((r) => setTimeout(r, 1000 * i));
+    }
   }
+  console.log('[BACKEND] Список версий Mojang недоступен — работаю с уже установленными версиями.');
+  return [];
 });
 
 ipcMain.handle('fetch-modrinth', async (event, { endpoint, query }) => {
