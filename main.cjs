@@ -412,19 +412,49 @@ function getOfflineUUID(username) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-function downloadFile(url, dest) {
+function downloadFileOnce(url, dest) {
   return new Promise((resolve, reject) => {
     const file = fs.createWriteStream(dest);
-    https.get(url, (response) => {
-      // Обработка редиректов
-      if (response.statusCode === 301 || response.statusCode === 302 || response.statusCode === 307) {
-        https.get(response.headers.location, (res) => { res.pipe(file); });
-      } else {
+    const follow = (u, redirects) => {
+      if (redirects > 5) { file.destroy(); fs.unlink(dest, () => {}); return reject(new Error('слишком много редиректов')); }
+      const req = https.get(u, (response) => {
+        if (response.statusCode === 301 || response.statusCode === 302 || response.statusCode === 307 || response.statusCode === 308) {
+          response.resume();
+          return follow(response.headers.location, redirects + 1);
+        }
+        if (response.statusCode !== 200) {
+          response.resume();
+          file.destroy(); fs.unlink(dest, () => {});
+          return reject(new Error('HTTP ' + response.statusCode));
+        }
         response.pipe(file);
-      }
-      file.on('finish', () => { file.close(); resolve(); });
-    }).on('error', (err) => { fs.unlink(dest, () => {}); reject(err); });
+      });
+      // Обрыв «до/во время» TLS или долгая тишина — раньше падали с "socket disconnected before secure TLS connection was established".
+      req.setTimeout(30000, () => req.destroy(new Error('таймаут скачивания (30с)')));
+      req.on('error', (err) => { file.destroy(); fs.unlink(dest, () => {}); reject(err); });
+    };
+    follow(url, 0);
+    file.on('finish', () => { file.close(); resolve(); });
+    file.on('error', (err) => { fs.unlink(dest, () => {}); reject(err); });
   });
+}
+
+// Три попытки с паузой: один сетевой обрыв (TLS reset и т.п.) больше не срывает установку модпака.
+async function downloadFile(url, dest, attempts = 3) {
+  let lastErr;
+  for (let i = 1; i <= attempts; i++) {
+    try {
+      await downloadFileOnce(url, dest);
+      return;
+    } catch (e) {
+      lastErr = e;
+      if (i < attempts) {
+        console.warn(`[BACKEND] ⚠️  Скачивание не удалось (${e.message}), попытка ${i + 1}/${attempts}...`);
+        await new Promise(r => setTimeout(r, 1000 * i));
+      }
+    }
+  }
+  throw lastErr;
 }
 
 function copyFolderSync(from, to) {
