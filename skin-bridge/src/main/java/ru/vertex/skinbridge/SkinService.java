@@ -14,6 +14,7 @@ import net.minecraft.util.Identifier;
 import java.io.ByteArrayInputStream;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.lang.reflect.RecordComponent;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -232,7 +233,25 @@ public final class SkinService {
         for (Constructor<?> c : clazz.getDeclaredConstructors()) {
             Class<?>[] p = c.getParameterTypes();
             if (p.length == 1 && p[0].isAssignableFrom(image.getClass())) {
-                try { c.setAccessible(true); return c.newInstance(image); } catch (Throwable ignored) {}
+                try {
+                    c.setAccessible(true);
+                    Object tex = c.newInstance(image);
+                    safeUpload(tex);
+                    return tex;
+                } catch (Throwable ignored) {}
+            }
+        }
+        // 1b) конструктор (Supplier, NativeImage) — так стало с 1.21.11 (проверено по байткоду:
+        //     ctors: (Supplier,NativeImage), (String,int,int,boolean), (Supplier,int,int,boolean)).
+        for (Constructor<?> c : clazz.getDeclaredConstructors()) {
+            Class<?>[] p = c.getParameterTypes();
+            if (p.length == 2 && p[0] == java.util.function.Supplier.class && p[1].isAssignableFrom(image.getClass())) {
+                try {
+                    c.setAccessible(true);
+                    Object tex = c.newInstance((java.util.function.Supplier<NativeImage>) () -> image, image);
+                    safeUpload(tex);
+                    return tex;
+                } catch (Throwable ignored) {}
             }
         }
         // 2) конструктор (NativeImage, boolean) — появляется в новых версиях.
@@ -258,6 +277,7 @@ public final class SkinService {
                     if (mp.length == 1 && mp[0].isAssignableFrom(image.getClass())) {
                         m.setAccessible(true);
                         m.invoke(tex, image);
+                        safeUpload(tex);
                         return tex;
                     }
                 }
@@ -266,11 +286,47 @@ public final class SkinService {
         return null;
     }
 
-    /** Рефлексивный registerDynamicTexture(String, текстура): сигнатура тоже меняется между версиями. */
-    private static Identifier registerDynamic(Object texture) {
+    /** Повторная заливка пикселей на GPU (upload стабилен между 1.21.1 и 1.21.11); безвредна при повторе. */
+    private static void safeUpload(Object tex) {
+        try { ((NativeImageBackedTexture) tex).upload(); } catch (Throwable ignored) {}
+    }
+
+    /** Identifier «vertexskinbridge:dynamic» без привязки к версии: статическая фабрика (String,String) или ctor. */
+    private static Identifier createIdentifier() {
         try {
-            Object tm = MinecraftClient.getInstance().getTextureManager();
-            Class<?> texClass = texture.getClass();
+            for (Method m : Identifier.class.getDeclaredMethods()) {
+                Class<?>[] p = m.getParameterTypes();
+                if (Modifier.isStatic(m.getModifiers()) && p.length == 2
+                        && p[0] == String.class && p[1] == String.class
+                        && m.getReturnType() == Identifier.class) {
+                    m.setAccessible(true);
+                    return (Identifier) m.invoke(null, "vertexskinbridge", "dynamic");
+                }
+            }
+            for (Constructor<?> c : Identifier.class.getDeclaredConstructors()) {
+                Class<?>[] p = c.getParameterTypes();
+                if (p.length == 2 && p[0] == String.class && p[1] == String.class) {
+                    c.setAccessible(true);
+                    return (Identifier) c.newInstance("vertexskinbridge", "dynamic");
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    /**
+     * Регистрация динамической текстуры. До 1.21.10 — registerDynamicTexture(String, текстура) -> Identifier.
+     * С 1.21.11 (проверено по байткоду клиента) registerDynamicTexture удалён: остался только
+     * registerTexture(Identifier, текстура) -> void, но у TextureManager рядом есть closeTexture(Identifier, текстура)
+     * с ТОЙ ЖЕ сигнатурой — его вызов закрыл бы GL-текстуру. Поэтому каждый кандидат проверяем:
+     * после вызова getTexture(id) должен вернуть именно нашу текстуру; если нет — пересоздаём текстуру
+     * (старая могла быть закрыта) и пробуем следующего кандидата.
+     */
+    private static Identifier registerDynamic(Object texture, NativeImage image) {
+        Object tm = MinecraftClient.getInstance().getTextureManager();
+        Class<?> texClass = texture.getClass();
+        // 1) registerDynamicTexture(String, текстура) -> Identifier (до 1.21.10 включительно)
+        try {
             for (Method m : tm.getClass().getMethods()) {
                 Class<?>[] p = m.getParameterTypes();
                 if (p.length == 2 && p[0] == String.class && p[1].isAssignableFrom(texClass)
@@ -282,7 +338,41 @@ public final class SkinService {
         } catch (Throwable t) {
             VertexSkinBridgeClient.LOGGER.warn("[VertexSkinBridge] registerDynamicTexture не удался: {}", t.toString());
         }
+        // 2) registerTexture(Identifier, текстура) -> void (1.21.11+)
+        try {
+            Identifier vid = createIdentifier();
+            if (vid == null) return null;
+            Method getTexture = null;
+            for (Method m : tm.getClass().getMethods()) {
+                Class<?>[] p = m.getParameterTypes();
+                if (p.length == 1 && p[0] == Identifier.class
+                        && m.getReturnType().isAssignableFrom(texClass)) {
+                    getTexture = m;
+                    break;
+                }
+            }
+            Object tex = texture;
+            for (Method m : tm.getClass().getMethods()) {
+                Class<?>[] p = m.getParameterTypes();
+                if (p.length == 2 && p[0] == Identifier.class && p[1].isAssignableFrom(tex.getClass())
+                        && m.getReturnType() == void.class) {
+                    try {
+                        m.setAccessible(true);
+                        m.invoke(tm, vid, tex);
+                        if (getTexture != null && getTexture.invoke(tm, vid) == tex) {
+                            return vid;
+                        }
+                        // не тот метод — текстура могла быть закрыта, создаём заново
+                        tex = createTexture(image);
+                        if (tex == null) return null;
+                    } catch (Throwable ignored) {}
+                }
+            }
+        } catch (Throwable t) {
+            VertexSkinBridgeClient.LOGGER.warn("[VertexSkinBridge] registerTexture не удался: {}", t.toString());
+        }
         return null;
+    }
     }
 
     /** Только render-поток: GL-текстуры нельзя создавать из фоновых потоков. */
@@ -294,10 +384,10 @@ public final class SkinService {
                 VertexSkinBridgeClient.LOGGER.warn("[VertexSkinBridge] скин {} не применён: не нашёл подходящий конструктор текстуры в этой версии MC", name);
                 return;
             }
-            Identifier id = registerDynamic(texture);
+            Identifier id = registerDynamic(texture, image);
             if (id == null) {
                 failed.put(name, System.currentTimeMillis());
-                VertexSkinBridgeClient.LOGGER.warn("[VertexSkinBridge] скин {} не применён: не нашёл registerDynamicTexture в этой версии MC", name);
+                VertexSkinBridgeClient.LOGGER.warn("[VertexSkinBridge] скин {} не применён: не нашёл registerDynamicTexture/registerTexture в этой версии MC", name);
                 return;
             }
             boolean slim = "slim".equalsIgnoreCase(modelHeader);
