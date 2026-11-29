@@ -575,20 +575,26 @@ function findJavaExeDeep(root, depth = 0) {
   return null;
 }
 
-function downloadTo(url, dest, redirects = 0) {
+function downloadTo(url, dest, redirects = 0, onProgress = null) {
   return new Promise((resolve, reject) => {
     if (redirects > 5) return reject(new Error('слишком много редиректов'));
-    https.get(url, (res) => {
+    const req = https.get(url, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
         res.resume();
-        return downloadTo(res.headers.location, dest, redirects + 1);
+        return downloadTo(res.headers.location, dest, redirects + 1, onProgress);
       }
       if (res.statusCode !== 200) { res.resume(); return reject(new Error('HTTP ' + res.statusCode)); }
+      const total = parseInt(res.headers['content-length'] || '0', 10);
+      let got = 0;
+      // Если 60 секунд не приходит ни байта — считаем загрузку зависшей и рвём её (снаружи будет повтор).
+      req.setTimeout(60000, () => req.destroy(new Error('нет данных 60 секунд — соединение зависло')));
       const out = fs.createWriteStream(dest);
+      res.on('data', (c) => { got += c.length; if (onProgress) { try { onProgress(got, total); } catch (_) {} } });
       res.pipe(out);
       out.on('finish', () => out.close(() => resolve(dest)));
       out.on('error', reject);
-    }).on('error', reject);
+    });
+    req.on('error', reject);
   });
 }
 
@@ -615,7 +621,32 @@ async function installRuntime(zipUrl, runtimeDir, label) {
   fs.mkdirSync(path.dirname(runtimeDir), { recursive: true });
   const zipPath = runtimeDir + '.zip';
   console.log(`[BACKEND] ⬇️  Скачиваю ${label}...`);
-  await downloadTo(zipUrl, zipPath);
+  console.log('[BACKEND] ⬇️  Прогресс будет появляться ниже — просто подожди, файл большой.');
+  // Живой прогресс: раз в ~3 секунды пишем, сколько уже скачано. Это НЕ зависание — файл большой (~330 МБ у GraalVM).
+  let lastLogAt = 0;
+  const progressLogger = (got, total) => {
+    const now = Date.now();
+    if (now - lastLogAt < 3000) return;
+    lastLogAt = now;
+    const mb = (got / 1048576).toFixed(1);
+    if (total > 0) console.log(`[BACKEND] ⬇️  Java: ${mb} / ${(total / 1048576).toFixed(0)} МБ (${Math.round((got / total) * 100)}%)...`);
+    else console.log(`[BACKEND] ⬇️  Java: ${mb} МБ...`);
+  };
+  // 3 попытки: если обрыв/зависание — стираем недокачанный файл и качаем заново.
+  let ok = false, lastErr = null;
+  for (let attempt = 1; attempt <= 3 && !ok; attempt++) {
+    if (attempt > 1) {
+      console.log(`[BACKEND] 🔁 Повторная попытка ${attempt}/3...`);
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+    try { await downloadTo(zipUrl, zipPath, 0, progressLogger); ok = true; }
+    catch (e) {
+      lastErr = e;
+      console.warn(`[BACKEND] ⚠️  Скачивание прервалось: ${e.message}`);
+      try { fs.unlinkSync(zipPath); } catch (_) {}
+    }
+  }
+  if (!ok) throw new Error(`скачивание не удалось: ${lastErr ? lastErr.message : 'причина неизвестна'}`);
   const sizeMb = (fs.statSync(zipPath).size / (1024 * 1024)).toFixed(1);
   console.log(`[BACKEND] ✅ Скачано (${sizeMb} МБ), распаковываю...`);
   fs.mkdirSync(runtimeDir, { recursive: true });
