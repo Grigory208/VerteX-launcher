@@ -60,7 +60,7 @@ export function JarvisView({ auth, onViewChange }: JarvisViewProps) {
         .catch((e) => push({ role: 'jarvis', text: `Ошибка: ${(e as Error).message}` }))
         .finally(() => setBusy(false));
     };
-    applyPending();
+    // Только по событию кнопки «Объяснить через JARVIS» — на маунте ничего не шлём сами.
     window.addEventListener('jarvis-explain-error', applyPending);
     return () => window.removeEventListener('jarvis-explain-error', applyPending);
   }, []);

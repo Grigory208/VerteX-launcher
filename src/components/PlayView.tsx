@@ -4,7 +4,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useInstalledVersions } from '@/hooks/useInstalledVersions';
 import type { Client, Modpack } from '@/types';
 import {
-  Play, Settings2, Cpu, MemoryStick, HardDrive, Monitor, CheckCircle2, Download, Info, AlertTriangle, Layers, Package, RefreshCw, FolderUp, Trash2, ChevronDown
+  Play, Settings2, Cpu, MemoryStick, HardDrive, Monitor, CheckCircle2, Download, Info, AlertTriangle, Layers, Package, RefreshCw, FolderUp, Trash2, ChevronDown, Sparkles
 } from 'lucide-react';
 import { SettingsModal } from '@/components/SettingsModal';
 import { errorExplainPrompt } from '@/lib/jarvis/kb';
@@ -394,19 +394,16 @@ export function PlayView({ auth, onInstalledChange }: PlayViewProps) {
       } else {
         const errMsg = result.error ?? 'Не удалось запустить игру';
         setLaunchError(errMsg);
-        // Мост в JARVIS: пусть ассистент объяснит ошибку запуска.
-        try {
-          sessionStorage.setItem('jarvis-pending-error', errorExplainPrompt(errMsg));
-          window.dispatchEvent(new Event('jarvis-explain-error'));
-        } catch { /* sessionStorage может быть недоступен */ }
+        // Мост в JARVIS: НЕ отправляем сами — отправка только по кнопке ниже.
+        try { sessionStorage.setItem('jarvis-pending-error', errorExplainPrompt(errMsg)); }
+        catch { /* sessionStorage может быть недоступен */ }
       }
     } catch (err: any) {
       const errMsg = err.message || 'Ошибка запуска';
       setLaunchError(errMsg);
-      try {
-        sessionStorage.setItem('jarvis-pending-error', errorExplainPrompt(errMsg));
-        window.dispatchEvent(new Event('jarvis-explain-error'));
-      } catch { /* sessionStorage может быть недоступен */ }
+      // Отправка JARVIS'у только по кнопке — без автосообщений от имени пользователя.
+      try { sessionStorage.setItem('jarvis-pending-error', errorExplainPrompt(errMsg)); }
+      catch { /* sessionStorage может быть недоступен */ }
     } finally {
       setLaunching(false);
     }
@@ -562,7 +559,14 @@ export function PlayView({ auth, onInstalledChange }: PlayViewProps) {
 
               {launchError && (
                 <div className="mb-6 flex items-center gap-2.5 px-4 py-3 rounded-lg bg-launcher-danger/10 text-launcher-danger border border-launcher-danger/30 max-w-md animate-fade-in">
-                  <AlertTriangle className="w-5 h-5 flex-shrink-0" /><span className="text-sm">{launchError}</span>
+                  <AlertTriangle className="w-5 h-5 flex-shrink-0" /><span className="text-sm flex-1">{launchError}</span>
+                  <button
+                    onClick={() => window.dispatchEvent(new Event('jarvis-explain-error'))}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-launcher-danger/20 hover:bg-launcher-danger/30 text-launcher-danger transition-colors flex-shrink-0"
+                    title="Пусть JARVIS разберёт эту ошибку"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" /> Объяснить через JARVIS
+                  </button>
                 </div>
               )}
 
