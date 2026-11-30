@@ -13,8 +13,11 @@ import net.minecraft.util.Identifier;
 
 import java.io.ByteArrayInputStream;
 import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.lang.reflect.Proxy;
 import java.lang.reflect.RecordComponent;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -25,6 +28,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -409,6 +415,15 @@ public final class SkinService {
     /**
      * Копия record'а SkinTextures с заменённой текстурой и моделью, без привязки
      * к конкретному набору компонентов (он меняется между версиями MC).
+     *
+     * Проверено по байткоду клиентов:
+     *  - 1.21.1: record(Identifier texture, String url, Identifier cape, Identifier elytra, enum Model, boolean);
+     *  - 1.21.11: record(AssetInfo.TextureAsset skin, TextureAsset cape, TextureAsset elytra,
+     *                    enum PlayerSkinType, boolean) — Identifier и enum Model внутрь record'а больше не входят,
+     *                    текстура живёт внутри интерфейса TextureAsset (геттер () -> Identifier).
+     * Стратегии: Identifier-компонент — меняем первый ненулевой (текстура всегда первый);
+     * интерфейс-ассет — отдаём Proxy, отвечающий нашим Identifier'ом на любой геттер Identifier;
+     * конкретный класс-ассет — пересобираем конструктором с перебором аргументов и проверкой результата.
      */
     private static SkinTextures withTextureAndModel(SkinTextures template, Identifier texId, boolean slim) {
         try {
@@ -416,24 +431,41 @@ public final class SkinService {
             if (comps == null) return null;
             Class<?>[] types = new Class<?>[comps.length];
             Object[] args = new Object[comps.length];
-            boolean textureReplaced = false, modelReplaced = false;
+            boolean textureReplaced = false;
             for (int i = 0; i < comps.length; i++) {
                 types[i] = comps[i].getType();
                 Object v = comps[i].getAccessor().invoke(template);
-                Class<?> t = comps[i].getType();
-                if (t == Identifier.class && texId.equals(v)) {
-                    args[i] = texId;
-                    textureReplaced = true;
-                } else if (t.isEnum() && t.getSimpleName().equals("Model")) {
-                    Object m = pickModel(t, slim);
-                    if (m == null) return null;
-                    args[i] = m;
-                    modelReplaced = true;
-                } else {
-                    args[i] = v;
+                if (!textureReplaced && v != null) {
+                    if (types[i] == Identifier.class) {
+                        // 1.21.1: текстура скина — первый Identifier-компонент record'а.
+                        args[i] = texId;
+                        textureReplaced = true;
+                        continue;
+                    }
+                    Object replaced = replaceTextureIn(v, texId);
+                    if (replaced != null) {
+                        args[i] = replaced;
+                        textureReplaced = true;
+                        continue;
+                    }
                 }
+                args[i] = v;
             }
-            if (!textureReplaced || !modelReplaced) return null;
+            if (!textureReplaced) return null;
+            // Модель: при slim ищем SLIM-константу (по String-метаданным — в проде имена констант
+            // обфусцированы); при classic оставляем ванильную модель как есть.
+            if (slim) {
+                boolean modelFound = false;
+                for (int i = 0; i < comps.length; i++) {
+                    if (types[i].isEnum()) {
+                        Object m = pickModel(types[i], true);
+                        if (m != null) args[i] = m;
+                        modelFound = true;
+                        break;
+                    }
+                }
+                if (!modelFound) return null;
+            }
             Constructor<?> ctor = SkinTextures.class.getDeclaredConstructor(types);
             ctor.setAccessible(true);
             return (SkinTextures) ctor.newInstance(args);
@@ -442,21 +474,122 @@ public final class SkinService {
         }
     }
 
-    /** Константа enum'а модели: SLIM при slim, иначе WIDE (1.21.1+) или CLASSIC (старые). */
+    /** Копия объекта-ассета с заменённым Identifier текстуры, либо null. */
+    private static Object replaceTextureIn(Object asset, Identifier texId) {
+        try {
+            Class<?> t = asset.getClass();
+            // 1.21.11+: значение компонента реализует интерфейс с геттером () -> Identifier (TextureAsset) —
+            // подсовываем Proxy, который на любой такой геттер отвечает нашей текстурой.
+            Class<?> ifc = t.isInterface() && hasIdentifierGetter(t) ? t : null;
+            if (ifc == null) {
+                for (Class<?> i : t.getInterfaces()) {
+                    if (hasIdentifierGetter(i)) { ifc = i; break; }
+                }
+            }
+            if (ifc != null) {
+                final Object old = asset;
+                return Proxy.newProxyInstance(SkinService.class.getClassLoader(), new Class<?>[]{ifc},
+                        (p, m, a) -> {
+                            if (m.getDeclaringClass() != Object.class
+                                    && m.getReturnType() == Identifier.class && m.getParameterCount() == 0) {
+                                return texId;
+                            }
+                            try {
+                                return m.invoke(old, a);
+                            } catch (InvocationTargetException e) {
+                                throw e.getCause();
+                            }
+                        });
+            }
+            return rebuildByCtor(asset, texId);
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    private static boolean hasIdentifierGetter(Class<?> c) {
+        for (Method m : c.getMethods()) {
+            if (m.getParameterCount() == 0 && m.getReturnType() == Identifier.class) return true;
+        }
+        return false;
+    }
+
+    /** Пересборка конкретного класса-ассета конструктором: перебор аргументов с проверкой геттера текстуры. */
+    private static Object rebuildByCtor(Object asset, Identifier texId) {
+        try {
+            Class<?> k = asset.getClass();
+            if (k.isInterface()) return null;
+            List<Method> getters = new ArrayList<>();
+            for (Method m : k.getMethods()) {
+                if (m.getParameterCount() == 0 && !Modifier.isStatic(m.getModifiers())
+                        && m.getDeclaringClass() != Object.class) {
+                    getters.add(m);
+                }
+            }
+            List<Object> pool = new ArrayList<>(getters.size() + 1);
+            for (Method g : getters) {
+                try { pool.add(g.invoke(asset)); } catch (Throwable ignored) {}
+            }
+            pool.add(texId);
+            for (Constructor<?> c : k.getDeclaredConstructors()) {
+                Class<?>[] p = c.getParameterTypes();
+                if (p.length == 0 || p.length > 4) continue;
+                int total = 1;
+                for (int i = 0; i < p.length; i++) total *= pool.size();
+                if (total > 4096) continue;
+                c.setAccessible(true);
+                for (int mask = 0; mask < total; mask++) {
+                    int m2 = mask;
+                    Object[] args = new Object[p.length];
+                    boolean usesNew = false, ok = true;
+                    for (int i = 0; i < p.length; i++) {
+                        Object v = pool.get(m2 % pool.size());
+                        m2 /= pool.size();
+                        if (v == texId) usesNew = true;
+                        if (v != null && !p[i].isInstance(v)) { ok = false; break; }
+                        args[i] = v;
+                    }
+                    if (!ok || !usesNew) continue;
+                    try {
+                        Object built = c.newInstance(args);
+                        for (Method g : getters) {
+                            if (g.getReturnType() != Identifier.class) continue;
+                            try {
+                                if (texId.equals(g.invoke(built)) && !texId.equals(g.invoke(asset))) return built;
+                            } catch (Throwable ignored) {}
+                        }
+                    } catch (Throwable ignored) {}
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    /**
+     * Константа enum'а модели: SLIM при slim, иначе WIDE/CLASSIC. В проде имена констант обфусцированы,
+     * поэтому сначала ищем по String-полю константы («slim»/«wide»/«classic»), потом по имени (dev).
+     */
     private static Object pickModel(Class<?> enumClass, boolean slim) {
         Object[] constants = enumClass.getEnumConstants();
         if (constants == null || constants.length == 0) return null;
-        if (slim) {
+        for (Field f : enumClass.getDeclaredFields()) {
+            if (f.getType() != String.class || Modifier.isStatic(f.getModifiers())) continue;
+            f.setAccessible(true);
             for (Object c : constants) {
-                if (((Enum<?>) c).name().equals("SLIM")) return c;
-            }
-        } else {
-            for (String want : new String[]{"WIDE", "CLASSIC"}) {
-                for (Object c : constants) {
-                    if (((Enum<?>) c).name().equals(want)) return c;
-                }
+                try {
+                    String s = (String) f.get(c);
+                    if (s == null) continue;
+                    String l = s.toLowerCase(Locale.ROOT);
+                    if (slim && l.equals("slim")) return c;
+                    if (!slim && (l.equals("wide") || l.equals("classic") || l.equals("normal"))) return c;
+                } catch (Throwable ignored) {}
             }
         }
-        return constants[0];
+        for (Object c : constants) {
+            String n = ((Enum<?>) c).name().toLowerCase(Locale.ROOT);
+            if (slim && n.equals("slim")) return c;
+            if (!slim && (n.equals("wide") || n.equals("classic"))) return c;
+        }
+        return null;
     }
 }
