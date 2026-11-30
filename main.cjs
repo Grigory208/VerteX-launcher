@@ -1182,6 +1182,31 @@ ipcMain.handle('fetch-modrinth', async (event, { endpoint, query }) => {
   } catch (error) { throw error; }
 });
 
+function getVcoreConfigPath(gamePath) {
+  return path.join(getGameDirectory(gamePath), 'vertex-core.json');
+}
+
+ipcMain.handle('read-vcore-config', async (event, { gamePath }) => {
+  try {
+    const configPath = getVcoreConfigPath(gamePath);
+    if (!fs.existsSync(configPath)) return { success: true, content: null, path: configPath };
+    return { success: true, content: fs.readFileSync(configPath, 'utf-8'), path: configPath };
+  } catch (e) {
+    return { success: false, error: String((e && e.message) || e) };
+  }
+});
+
+ipcMain.handle('write-vcore-config', async (event, { gamePath, content }) => {
+  try {
+    JSON.parse(content); // отказываемся писать битый JSON
+    const configPath = getVcoreConfigPath(gamePath);
+    fs.writeFileSync(configPath, content, 'utf-8');
+    return { success: true, path: configPath };
+  } catch (e) {
+    return { success: false, error: String((e && e.message) || e) };
+  }
+});
+
 ipcMain.handle('get-launcher-settings', () => readSettingsFile());
 ipcMain.handle('save-launcher-settings', (_e, s) => { writeSettingsFile(s); });
 ipcMain.handle('choose-game-folder', async () => {

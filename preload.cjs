@@ -23,6 +23,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   selectAndImportModpack: (args) => ipcRenderer.invoke('select-and-import-modpack', args),
   importFolderModpack: (args) => ipcRenderer.invoke('import-folder-modpack', args),
   applySkin: (args) => ipcRenderer.invoke('apply-skin', args),
+  readVcoreConfig: (args) => ipcRenderer.invoke('read-vcore-config', args),
+  writeVcoreConfig: (args) => ipcRenderer.invoke('write-vcore-config', args),
   getEditorStyles: () => ipcRenderer.invoke('get-editor-styles'),
   saveEditorStyles: (styles) => ipcRenderer.invoke('save-editor-styles', styles),
   getPendingDeepLink: () => ipcRenderer.invoke('get-pending-deep-link'),
