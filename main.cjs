@@ -894,6 +894,30 @@ ipcMain.handle('launch-minecraft', async (event, args) => {
     }
     // ⬆️ КОНЕЦ НОВОГО БЛОКА ⬆️
 
+    // VertexCore: скрытые лунар-фичи (RShift-меню, HUD-оверлеи). НЕ в mods/ —
+    // кладём в скрытую папку .vertexcore и грузим через -Dfabric.addMods.
+    let vcoreArg = null;
+    try {
+        if (String(loader).toLowerCase() === 'fabric') {
+            const vcJar = path.join(__dirname, 'resources', 'vcore', 'vertexcore-1.0.0.jar');
+            if (fs.existsSync(vcJar)) {
+                const vcDir = path.join(gameDirectory, '.vertexcore');
+                if (!fs.existsSync(vcDir)) fs.mkdirSync(vcDir, { recursive: true });
+                const vcDst = path.join(vcDir, 'vertexcore-1.0.0.jar');
+                fs.copyFileSync(vcJar, vcDst);
+                for (const f of fs.readdirSync(vcDir)) {
+                    if (/^vertexcore-\d/.test(f) && f !== 'vertexcore-1.0.0.jar') {
+                        try { fs.unlinkSync(path.join(vcDir, f)); } catch (e) {}
+                    }
+                }
+                vcoreArg = '-Dfabric.addMods=' + vcDst;
+                console.log('[BACKEND] ✅ VertexCore (скрытый клиентский мод) подключён.');
+            }
+        }
+    } catch (vcErr) {
+        console.error('[BACKEND] VertexCore:', vcErr.message);
+    }
+
     const launchConfig = {
       version: finalVersion,
       root: gameDirectory,
@@ -907,6 +931,7 @@ ipcMain.handle('launch-minecraft', async (event, args) => {
         ...(javaArgs ? javaArgs.split(' ').filter(Boolean) : []),
         ...(importedPackName ? ['--gameDir', launchDir] : []),
         ...(args._customJvmArgs || []),
+        ...(vcoreArg ? [vcoreArg] : []),
       ],
     };
 
