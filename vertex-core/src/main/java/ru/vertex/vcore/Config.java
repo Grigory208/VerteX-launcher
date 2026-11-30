@@ -24,6 +24,8 @@ public final class Config {
     public boolean direction = true;   // компас (сторона света)
     public boolean speed = true;       // скорость (м/с)
     public boolean reach = true;       // дистанция до цели
+    public boolean combo = true;       // комбо-счётчик ударов
+    public boolean tnt = true;         // таймер TNT
     public boolean saturation = true;  // насыщение
     public boolean coords = true;      // координаты XYZ
     public boolean effects = true;     // эффекты зелий
@@ -54,6 +56,8 @@ public final class Config {
             case "direction":   return direction;
             case "speed":       return speed;
             case "reach":       return reach;
+            case "combo":       return combo;
+            case "tnt":         return tnt;
             case "waila":       return waila;
             case "armor":       return armor;
             case "saturation":  return saturation;
@@ -75,6 +79,8 @@ public final class Config {
             case "direction" -> direction = v;
             case "speed" -> speed = v;
             case "reach" -> reach = v;
+            case "combo" -> combo = v;
+            case "tnt" -> tnt = v;
             case "waila" -> waila = v;
             case "armor" -> armor = v;
             case "saturation" -> saturation = v;
@@ -115,6 +121,7 @@ public final class Config {
 
     public static final String[] IDS = {
             "keystrokes", "fps", "ping", "server", "memory", "clock", "direction",
-            "speed", "reach", "waila", "armor", "saturation", "coords", "effects", "toggleSprint"
+            "speed", "reach", "combo", "tnt", "waila", "armor", "saturation",
+            "coords", "effects", "toggleSprint"
     };
 }

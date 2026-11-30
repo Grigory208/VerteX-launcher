@@ -11,9 +11,11 @@ import net.minecraft.entity.effect.StatusEffect;
 import net.minecraft.entity.effect.StatusEffectInstance;
 import net.minecraft.entity.player.HungerManager;
 import net.minecraft.item.ItemStack;
+import net.minecraft.entity.TntEntity;
 import net.minecraft.text.Text;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.EntityHitResult;
+import net.minecraft.util.math.Box;
 import net.minecraft.util.math.MathHelper;
 import org.lwjgl.glfw.GLFW;
 
@@ -21,6 +23,7 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayDeque;
 import java.util.Date;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -88,6 +91,11 @@ public final class HudRenderer {
     private static long prevSpeedT = 0;
     private static double speedEMA = -1;
 
+    // комбо-счётчик
+    private static int combo = 0;
+    private static long lastComboHit = 0;
+    private static boolean wasHurt = false;
+
     // часы
     private static final SimpleDateFormat TIME_FMT = new SimpleDateFormat("HH:mm:ss");
 
@@ -109,6 +117,7 @@ public final class HudRenderer {
         try {
             window = mc.getWindow().getHandle();
             handleMenuKey(mc);
+            updateCombo(mc);
             trackClicks();
             handleToggleSprint(mc);
 
@@ -137,15 +146,21 @@ public final class HudRenderer {
     private static void drawWidgets(DrawContext ctx, MinecraftClient mc) {
         final int sw = mc.getWindow().getScaledWidth();
         final int sh = mc.getWindow().getScaledHeight();
+        final TextRenderer tr = mc.textRenderer;
 
-        int stackY = 6; // правый верхний угол — стек текстовых панелей
-        for (String id : new String[]{"fps", "ping", "server", "memory", "clock",
-                "direction", "speed", "reach", "saturation", "coords"}) {
+        // правый верхний угол — стек текстовых панелей; контент собирается раз в кадр,
+        // панели с пустым значением (нет TNT рядом и т.п.) не занимают место
+        String[] stackIds = {"fps", "ping", "server", "memory", "clock",
+                "direction", "speed", "reach", "combo", "tnt", "saturation", "coords"};
+        int stackY = 6;
+        for (String id : stackIds) {
             if (!VertexCore.CONFIG.get(id)) continue;
             try {
-                drawTextWidget(id, ctx, mc, sw - 8 - widgetW(id, mc), stackY);
-                Widget wd = widgets.get(id);
-                if (wd != null && wd.h > 0) stackY += wd.h + 4;
+                String[] lv = content(id, mc);
+                if (lv == null) continue;
+                int w = tr.getWidth(lv[0] + " ") + tr.getWidth(lv[1]) + 12;
+                drawTextWidget(id, ctx, tr, lv, w, sw - 8 - w, stackY);
+                stackY += 17 + 4;
             } catch (Throwable t) {
                 logErr(t);
             }
@@ -168,14 +183,7 @@ public final class HudRenderer {
         }
     }
 
-    /** Ширина текстовой панели заранее (для авто-позиции у правого края). */
-    private static int widgetW(String id, MinecraftClient mc) {
-        TextRenderer tr = mc.textRenderer;
-        String[] lv = content(id, mc);
-        return tr.getWidth(lv[0] + " ") + tr.getWidth(lv[1]) + 12;
-    }
-
-    /** [label, value] для текстовых панелей; null в value — панель скрыть. */
+    /** [label, value] для текстовых панелей; null — панель скрыть. */
     private static String[] content(String id, MinecraftClient mc) {
         switch (id) {
             case "fps": return new String[]{"FPS", String.valueOf(mc.getCurrentFps())};
@@ -224,6 +232,32 @@ public final class HudRenderer {
                 }
                 return new String[]{"Дистанция", "—"};
             }
+            case "combo": {
+                return new String[]{"Комбо", String.valueOf(combo)};
+            }
+            case "tnt": {
+                try {
+                    if (mc.world != null) {
+                        double px = mc.player.getX(), py = mc.player.getY(), pz = mc.player.getZ();
+                        Box box = new Box(px - 64, py - 64, pz - 64, px + 64, py + 64, pz + 64);
+                        List<TntEntity> tnts = mc.world.getEntitiesByClass(TntEntity.class, box, t -> true);
+                        if (tnts != null && !tnts.isEmpty()) {
+                            TntEntity closest = null;
+                            double best = Double.MAX_VALUE;
+                            for (TntEntity t : tnts) {
+                                double dd = mc.player.distanceTo(t);
+                                if (dd < best) { best = dd; closest = t; }
+                            }
+                            if (closest != null) {
+                                float sec = Math.max(0, closest.getFuse()) / 20f;
+                                return new String[]{"TNT", String.format("%.1f с", sec)};
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+                return null; // рядом нет TNT — панель не рисуем
+            }
             case "saturation": {
                 try {
                     HungerManager hm = mc.player.getHungerManager();
@@ -255,12 +289,10 @@ public final class HudRenderer {
     }
 
     /** Текстовая панель «метка значение». autoX/autoY — авто-позиция, если в конфиге нет сохранённой. */
-    private static void drawTextWidget(String id, DrawContext ctx, MinecraftClient mc, int autoX, int autoY) {
-        TextRenderer tr = mc.textRenderer;
-        String[] lv = content(id, mc);
+    private static void drawTextWidget(String id, DrawContext ctx, TextRenderer tr,
+                                       String[] lv, int w, int autoX, int autoY) {
         int lw = tr.getWidth(lv[0] + " ");
-        int vw = tr.getWidth(lv[1]);
-        int w = lw + vw + 12, h = 17;
+        int h = 17;
 
         Widget wd = place(id, w, h, autoX, autoY);
         int x = (int) wd.cx, y = (int) wd.cy;
@@ -303,6 +335,34 @@ public final class HudRenderer {
     private static void panel(DrawContext ctx, int x, int y, int w, int h, boolean hovered) {
         ctx.fill(x - 1, y - 1, x + w + 1, y + h + 1, hovered ? C_ACCENT : C_BORDER);
         ctx.fill(x, y, x + w, y + h, C_KEY_OFF);
+    }
+
+    // ================= комбо-счётчик =================
+    private static void updateCombo(MinecraftClient mc) {
+        if (mc.player == null) { combo = 0; wasHurt = false; return; }
+        try {
+            long now = System.currentTimeMillis();
+            // сброс при получении урона (hurtTime: field_6235, стабилен в обеих версиях)
+            boolean hurt = mc.player.hurtTime > 0;
+            if (hurt && !wasHurt) combo = 0;
+            wasHurt = hurt;
+            // сброс по таймауту 6с без ударов
+            if (combo > 0 && now - lastComboHit > 6000) combo = 0;
+            // удар по сущности в прицеле рядом с нами
+            boolean l = GLFW.glfwGetMouseButton(window, GLFW.GLFW_MOUSE_BUTTON_LEFT) == GLFW.GLFW_PRESS;
+            if (l && !prevLMB) {
+                try {
+                    if (mc.crosshairTarget instanceof EntityHitResult ehr
+                            && mc.player.distanceTo(ehr.getEntity()) <= 4.5f) {
+                        combo++;
+                        lastComboHit = now;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (Throwable t) {
+            logErr(t);
+        }
     }
 
     // ================= WAILA =================
@@ -605,6 +665,8 @@ public final class HudRenderer {
             case "direction": return "Компас";
             case "speed": return "Скорость";
             case "reach": return "Дистанция";
+            case "combo": return "Комбо-счётчик";
+            case "tnt": return "TNT таймер";
             case "waila": return "WAILA (цель)";
             case "armor": return "Броня и руки";
             case "saturation": return "Насыщение";
