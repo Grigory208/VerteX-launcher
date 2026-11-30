@@ -53,7 +53,7 @@ public final class HudRenderer {
                 y += 84;
             }
             if (VertexCore.CONFIG.fps) {
-                label(ctx, mc, "FPS: " + MinecraftClient.getCurrentFps(), 6, y, TEXT);
+                label(ctx, mc, "FPS: " + mc.getCurrentFps(), 6, y, TEXT);
                 y += 12;
             }
             if (VertexCore.CONFIG.coords && mc.player != null) {
