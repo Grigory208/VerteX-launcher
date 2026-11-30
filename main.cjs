@@ -899,14 +899,14 @@ ipcMain.handle('launch-minecraft', async (event, args) => {
     let vcoreArg = null;
     try {
         if (String(loader).toLowerCase() === 'fabric') {
-            const vcJar = path.join(__dirname, 'resources', 'vcore', 'vertexcore-1.0.1.jar');
+            const vcJar = path.join(__dirname, 'resources', 'vcore', 'vertexcore-1.0.2.jar');
             if (fs.existsSync(vcJar)) {
                 const vcDir = path.join(gameDirectory, '.vertexcore');
                 if (!fs.existsSync(vcDir)) fs.mkdirSync(vcDir, { recursive: true });
-                const vcDst = path.join(vcDir, 'vertexcore-1.0.1.jar');
+                const vcDst = path.join(vcDir, 'vertexcore-1.0.2.jar');
                 fs.copyFileSync(vcJar, vcDst);
                 for (const f of fs.readdirSync(vcDir)) {
-                    if (/^vertexcore-\d/.test(f) && f !== 'vertexcore-1.0.1.jar') {
+                    if (/^vertexcore-\d/.test(f) && f !== 'vertexcore-1.0.2.jar') {
                         try { fs.unlinkSync(path.join(vcDir, f)); } catch (e) {}
                     }
                 }
