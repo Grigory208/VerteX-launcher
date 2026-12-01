@@ -63,23 +63,17 @@ public final class HudRenderer {
     private static boolean prevRShift = false;
     private static boolean prevLMB = false;
     private static boolean prevRMB = false;
-    private static boolean prevUp = false, prevDown = false, prevLeft = false, prevRight = false;
-    private static boolean prevEnter = false;
+    private static boolean prevDragLMB = false;
 
-    // меню-оверлей
+    // меню — настоящий Screen (VcMenuScreen); тут только флаг «открыто» для drag/hover
     private static boolean menuOpen = false;
-    private static int menuSel = 0;
-    private static final int COLS = 2, ROWS = 8;
-    private static final int[] cellX = new int[Config.IDS.length];
-    private static final int[] cellY = new int[Config.IDS.length];
-    private static int panelX, panelY, panelW, panelH;
 
     // drag
     private static String dragId = null;
     private static int dragDX, dragDY;
 
     // мышь (GUI-координаты)
-    private static double mouseX = -1, mouseY = -1, mouseScale = 1;
+    static double mouseX = -1, mouseY = -1, mouseScale = 1;
     private static long lastErrLog = 0;
 
     // CPS
@@ -100,15 +94,15 @@ public final class HudRenderer {
     private static final SimpleDateFormat TIME_FMT = new SimpleDateFormat("HH:mm:ss");
 
     // ===== палитра лаунчера VerteX (src/index.css) =====
-    private static final int C_BG      = 0xF00A0E16; // #0A0E16 фон
-    private static final int C_BORDER  = 0xFF243044; // #243044 рамки
-    private static final int C_HOVER   = 0xFF1A2433; // подсветка
-    private static final int C_TEXT    = 0xFFE2E8F0; // #E2E8F0 основной текст
-    private static final int C_DIM     = 0xFF8A94A6; // приглушённый
-    private static final int C_ACCENT  = 0xFF00E676; // #00E676 акцент
-    private static final int C_KEY_ON  = 0xFF111827; // активная клавиша
-    private static final int C_KEY_OFF = 0xB00A0E16; // стеклянный тёмный
-    private static final int C_BAD     = 0xFFFF5470; // тревожный (пинг/прочность)
+    static final int C_BG      = 0xF00A0E16; // #0A0E16 фон
+    static final int C_BORDER  = 0xFF243044; // #243044 рамки
+    static final int C_HOVER   = 0xFF1A2433; // подсветка
+    static final int C_TEXT    = 0xFFE2E8F0; // #E2E8F0 основной текст
+    static final int C_DIM     = 0xFF8A94A6; // приглушённый
+    static final int C_ACCENT  = 0xFF00E676; // #00E676 акцент
+    static final int C_KEY_ON  = 0xFF111827; // активная клавиша
+    static final int C_KEY_OFF = 0xB00A0E16; // стеклянный тёмный
+    static final int C_BAD     = 0xFFFF5470; // тревожный (пинг/прочность)
 
     private HudRenderer() {}
 
@@ -116,6 +110,8 @@ public final class HudRenderer {
     public static void onHud(DrawContext ctx, MinecraftClient mc) {
         try {
             window = mc.getWindow().getHandle();
+            // меню теперь настоящий Screen (как в CM): курсор свободен, игра не получает клики
+            menuOpen = mc.currentScreen instanceof VcMenuScreen;
             handleMenuKey(mc);
             updateCombo(mc);
             trackClicks();
@@ -125,16 +121,12 @@ public final class HudRenderer {
                 if (menuOpen) handleDrag(); // перетаскивание панелей при открытом меню
                 drawWidgets(ctx, mc);
             }
-            if (menuOpen) {
-                handleMenuInput();
-                drawMenu(ctx, mc);
-            }
         } catch (Throwable t) {
             logErr(t);
         }
     }
 
-    private static void logErr(Throwable t) {
+    static void logErr(Throwable t) {
         long now = System.currentTimeMillis();
         if (now - lastErrLog > 10_000) {
             lastErrLog = now;
@@ -152,15 +144,15 @@ public final class HudRenderer {
         // панели с пустым значением (нет TNT рядом и т.п.) не занимают место
         String[] stackIds = {"fps", "ping", "server", "memory", "clock",
                 "direction", "speed", "reach", "combo", "tnt", "saturation", "coords"};
-        int stackY = 6;
+        int stackY = 4;
         for (String id : stackIds) {
             if (!VertexCore.CONFIG.get(id)) continue;
             try {
                 String[] lv = content(id, mc);
                 if (lv == null) continue;
-                int w = tr.getWidth(lv[0] + " ") + tr.getWidth(lv[1]) + 12;
-                drawTextWidget(id, ctx, tr, lv, w, sw - 8 - w, stackY);
-                stackY += 17 + 4;
+                int w = tr.getWidth(lv[0] + " ") + tr.getWidth(lv[1]) + 10;
+                drawTextWidget(id, ctx, tr, lv, w, sw - 6 - w, stackY);
+                stackY += 16; // компактный шаг, как в CM: панель 13 + зазор 3
             } catch (Throwable t) {
                 logErr(t);
             }
@@ -292,13 +284,13 @@ public final class HudRenderer {
     private static void drawTextWidget(String id, DrawContext ctx, TextRenderer tr,
                                        String[] lv, int w, int autoX, int autoY) {
         int lw = tr.getWidth(lv[0] + " ");
-        int h = 17;
+        int h = 13; // компакт: текст 8px + 2px сверху/снизу
 
         Widget wd = place(id, w, h, autoX, autoY);
         int x = (int) wd.cx, y = (int) wd.cy;
         panel(ctx, x, y, w, h, hover(wd));
-        textL(ctx, tr, lv[0] + " ", x + 6, y + 5, C_DIM);
-        textL(ctx, tr, lv[1], x + 6 + lw, y + 5, C_TEXT);
+        textL(ctx, tr, lv[0] + " ", x + 5, y + 3, C_DIM);
+        textL(ctx, tr, lv[1], x + 5 + lw, y + 3, C_TEXT);
     }
 
     /** Назначает виджету целевую позицию (конфиг или авто) и продвигает анимацию. */
@@ -380,11 +372,11 @@ public final class HudRenderer {
         if (text == null) return;
 
         TextRenderer tr = mc.textRenderer;
-        int w = tr.getWidth(text) + 12, h = 17;
-        Widget wd = place("waila", w, h, (sw - w) / 2, 4);
+        int w = tr.getWidth(text) + 10, h = 13;
+        Widget wd = place("waila", w, h, (sw - w) / 2, 3);
         int x = (int) wd.cx, y = (int) wd.cy;
         panel(ctx, x, y, w, h, hover(wd));
-        ctx.drawCenteredTextWithShadow(tr, text, x + w / 2, y + 5, C_TEXT);
+        ctx.drawCenteredTextWithShadow(tr, text, x + w / 2, y + 3, C_TEXT);
     }
 
     // ================= Keystrokes + CPS =================
@@ -395,7 +387,7 @@ public final class HudRenderer {
         boolean d = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_D) == GLFW.GLFW_PRESS;
         boolean space = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_SPACE) == GLFW.GLFW_PRESS;
 
-        int cell = 22, gap = 2;
+        int cell = 18, gap = 2;
         int gridW = cell * 3 + gap * 2;
         int gridH = (cell + gap) * 3 + cell;
 
@@ -493,15 +485,15 @@ public final class HudRenderer {
 
         int wmax = 0;
         for (String s : lines) wmax = Math.max(wmax, tr.getWidth(s));
-        int w = wmax + 12, h = lines.size() * 11 + 8;
+        int w = wmax + 10, h = lines.size() * 10 + 6;
 
         Widget wd = place("effects", w, h, right - w, top);
         int x = (int) wd.cx, y = (int) wd.cy;
         panel(ctx, x, y, w, h, hover(wd));
-        int yy = y + 4;
+        int yy = y + 3;
         for (String s : lines) {
-            textL(ctx, tr, s, x + 6, yy, C_TEXT);
-            yy += 11;
+            textL(ctx, tr, s, x + 5, yy, C_TEXT);
+            yy += 10;
         }
     }
 
@@ -511,7 +503,7 @@ public final class HudRenderer {
             updateMouse();
             boolean l = GLFW.glfwGetMouseButton(window, GLFW.GLFW_MOUSE_BUTTON_LEFT) == GLFW.GLFW_PRESS;
 
-            if (l && !prevLMB && dragId == null && !insideMenu(mouseX, mouseY)) {
+            if (l && !prevDragLMB && dragId == null && !insideMenu(mouseX, mouseY)) {
                 // нажатие на панель — начинаем drag
                 for (Widget wd : widgets.values()) {
                     if (wd.w > 0 && mouseX >= wd.cx && mouseX < wd.cx + wd.w
@@ -537,6 +529,7 @@ public final class HudRenderer {
                     dragId = null;
                 }
             }
+            prevDragLMB = l;
         } catch (Throwable t) {
             logErr(t);
         }
@@ -545,116 +538,23 @@ public final class HudRenderer {
     // ================= меню (правый Shift), 2 колонки =================
     private static void handleMenuKey(MinecraftClient mc) {
         boolean now = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_RIGHT_SHIFT) == GLFW.GLFW_PRESS;
-        if (now && !prevRShift) {
-            menuOpen = !menuOpen;
-            menuSel = 0;
-            updateMouse();
+        if (now && !prevRShift && !(mc.currentScreen instanceof VcMenuScreen)) {
+            mc.setScreen(new VcMenuScreen());
         }
         prevRShift = now;
     }
 
     private static boolean insideMenu(double mx, double my) {
-        return menuOpen && mx >= panelX && mx < panelX + panelW && my >= panelY && my < panelY + panelH;
+        return menuOpen && VcMenuScreen.isInsideMenuPanel(mx, my);
     }
 
-    private static void handleMenuInput() {
-        try {
-            updateMouse();
-            int n = Config.IDS.length;
-
-            boolean up = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_UP) == GLFW.GLFW_PRESS;
-            boolean down = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_DOWN) == GLFW.GLFW_PRESS;
-            boolean left = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_LEFT) == GLFW.GLFW_PRESS;
-            boolean right = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_RIGHT) == GLFW.GLFW_PRESS;
-            boolean enter = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_ENTER) == GLFW.GLFW_PRESS
-                    || GLFW.glfwGetKey(window, GLFW.GLFW_KEY_KP_ENTER) == GLFW.GLFW_PRESS;
-            if (up && !prevUp) menuSel = (menuSel + n - 1) % n;
-            if (down && !prevDown) menuSel = (menuSel + 1) % n;
-            if (left && !prevLeft) menuSel = (menuSel + n - ROWS) % n;
-            if (right && !prevRight) menuSel = (menuSel + ROWS) % n;
-            if (enter && !prevEnter) toggle(menuSel);
-            prevUp = up; prevDown = down; prevLeft = left; prevRight = right; prevEnter = enter;
-
-            boolean l = GLFW.glfwGetMouseButton(window, GLFW.GLFW_MOUSE_BUTTON_LEFT) == GLFW.GLFW_PRESS;
-            if (l && !prevLMB && insideMenu(mouseX, mouseY)) {
-                for (int i = 0; i < n; i++) {
-                    if (mouseX >= cellX[i] && mouseX < cellX[i] + cellW()
-                            && mouseY >= cellY[i] && mouseY < cellY[i] + ROW_H) {
-                        menuSel = i;
-                        toggle(i);
-                        break;
-                    }
-                }
-            }
-        } catch (Throwable t) {
-            logErr(t);
-        }
-    }
-
-    private static void toggle(int i) {
+    static void toggle(int i) {
         String id = Config.IDS[i];
         VertexCore.CONFIG.set(id, !VertexCore.CONFIG.get(id));
         VertexCore.CONFIG.save();
     }
 
-    private static final int ROW_H = 16;
-
-    private static int cellW() {
-        return 148;
-    }
-
-    private static void drawMenu(DrawContext ctx, MinecraftClient mc) {
-        try {
-            updateMouse();
-            TextRenderer tr = mc.textRenderer;
-            int n = Config.IDS.length;
-            int rows = (n + COLS - 1) / COLS;
-
-            int pad = 8, headerH = 24, footerH = 16;
-            panelW = pad + cellW() + 8 + cellW() + pad;
-            panelH = headerH + rows * ROW_H + footerH + 4;
-            int sw = mc.getWindow().getScaledWidth();
-            int sh = mc.getWindow().getScaledHeight();
-            panelX = (sw - panelW) / 2;
-            panelY = (sh - panelH) / 2;
-
-            // подложка-затемнение
-            ctx.fill(0, 0, sw, sh, 0x40050A12);
-            // панель + рамка (стиль glass-панелей лаунчера)
-            ctx.fill(panelX - 1, panelY - 1, panelX + panelW + 1, panelY + panelH + 1, C_BORDER);
-            ctx.fill(panelX, panelY, panelX + panelW, panelY + panelH, C_BG);
-            ctx.fill(panelX, panelY, panelX + panelW, panelY + 2, C_ACCENT);
-
-            textC(ctx, tr, "VerteX HUD", panelX + panelW / 2, panelY + 8, C_ACCENT);
-
-            int cellH = ROW_H;
-            for (int i = 0; i < n; i++) {
-                int col = i / rows, row = i % rows;
-                int cx = panelX + pad + col * (cellW() + 8);
-                int cy = panelY + headerH + row * cellH;
-                cellX[i] = cx;
-                cellY[i] = cy;
-
-                boolean sel = i == menuSel;
-                boolean hovered = mouseY >= cy && mouseY < cy + cellH - 1
-                        && mouseX >= cx && mouseX < cx + cellW();
-                if (sel || hovered) {
-                    ctx.fill(cx, cy, cx + cellW(), cy + cellH - 1, C_HOVER);
-                }
-                boolean v = VertexCore.CONFIG.get(Config.IDS[i]);
-                textL(ctx, tr, menuLabel(i), cx + 6, cy + 4, (sel || hovered) ? C_TEXT : C_DIM);
-                String st = v ? "ВКЛ" : "ВЫКЛ";
-                textR(ctx, tr, st, cx + cellW() - 6, cy + 4, v ? C_ACCENT : 0xFF5A6472);
-            }
-
-            textC(ctx, tr, "ЛКМ — перетащить HUD · клик/Enter — вкл-выкл · RShift — закрыть",
-                    panelX + panelW / 2, panelY + panelH - 11, C_DIM);
-        } catch (Throwable t) {
-            logErr(t);
-        }
-    }
-
-    private static String menuLabel(int i) {
+    static String menuLabel(int i) {
         switch (Config.IDS[i]) {
             case "keystrokes": return "Клавиши + CPS";
             case "fps": return "FPS";
@@ -705,21 +605,21 @@ public final class HudRenderer {
     // ================= текстовые примитивы =================
 
     /** центрируем в точку cx (версия-иммунная замена drawTextWithShadow) */
-    private static void textC(DrawContext ctx, TextRenderer tr, String s, int cx, int y, int color) {
+    static void textC(DrawContext ctx, TextRenderer tr, String s, int cx, int y, int color) {
         ctx.drawCenteredTextWithShadow(tr, Text.literal(s), cx, y, color);
     }
 
     /** «левое» выравнивание: рисуем центрированным в left + width/2 */
-    private static void textL(DrawContext ctx, TextRenderer tr, String s, int left, int y, int color) {
+    static void textL(DrawContext ctx, TextRenderer tr, String s, int left, int y, int color) {
         textC(ctx, tr, s, left + tr.getWidth(s) / 2, y, color);
     }
 
     /** «правое» выравнивание */
-    private static void textR(DrawContext ctx, TextRenderer tr, String s, int right, int y, int color) {
+    static void textR(DrawContext ctx, TextRenderer tr, String s, int right, int y, int color) {
         textC(ctx, tr, s, right - tr.getWidth(s) / 2, y, color);
     }
 
-    private static void updateMouse() {
+    static void updateMouse() {
         try {
             MinecraftClient mc = MinecraftClient.getInstance();
             int fbW = mc.getWindow().getWidth();
