@@ -22,7 +22,7 @@ import java.util.List;
  *
  * Управление (GLFW-опрос, версия-иммунно):
  *   J        — доклад (здоровье, голод, координаты, FPS);
- *   Shift+J  — переключение выживание ↔ креатив (sendCommand method_45731 — идентичен);
+ *   Shift+J  — переключение выживание ↔ креатив (sendChatCommand method_45730 — идентичен);
  *   TNT рядом — голосовое предупреждение.
  */
 public final class JarvisHud {
@@ -127,15 +127,21 @@ public final class JarvisHud {
         }
     }
 
-    /** Смена режима (сингл с читами / права на сервере). */
+    /** Текущее предположение о режиме: true = креатив. Проверять PlayerEntity.isCreative() нельзя:
+     *  в 1.21.1 это method_7337, в 1.21.11 метод перенесён (method_68878) — прямой вызов сломан. */
+    private static boolean creativeState = false;
+
+    /** Смена режима: шлём команду «вслепую» по внутреннему toggle-состоянию
+     *  (sendChatCommand method_45730 (Ljava/lang/String;)V идентичен в 1.21.1/1.21.11;
+     *  sendCommand method_45731 удалён в 1.21.11). */
     private static void switchGameMode(MinecraftClient mc) {
         try {
             if (System.currentTimeMillis() - lastSay < 2000) return;
-            boolean creative = mc.player.isCreative();
-            String cmd = creative ? "gamemode survival" : "gamemode creative";
+            creativeState = !creativeState;
+            String cmd = creativeState ? "gamemode creative" : "gamemode survival";
             if (mc.player.networkHandler != null) {
-                mc.player.networkHandler.sendCommand(cmd);
-                speak(mc, creative ? "Переключаю в выживание." : "Переключаю в креатив. Строй, сэр.");
+                mc.player.networkHandler.sendChatCommand(cmd);
+                speak(mc, creativeState ? "Переключаю в креатив. Строй, сэр." : "Переключаю в выживание.");
             }
         } catch (Throwable ignored) {
         }
