@@ -1,0 +1,44 @@
+package ru.vertex.jarvis;
+
+import com.google.gson.Gson;
+import net.fabricmc.loader.api.FabricLoader;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+/**
+ * Конфиг Джарвиса: <gameDir>/vertex-jarvis.json.
+ */
+public final class JarvisConfig {
+    public boolean enabled = true;  // шар на экране
+    public boolean voice = true;    // озвучка реплик (ванильный диктор)
+
+    private transient Path path;
+
+    public void load() {
+        try {
+            path = FabricLoader.getInstance().getGameDir().resolve("vertex-jarvis.json");
+            if (Files.exists(path)) {
+                Gson g = new Gson();
+                JarvisConfig parsed = g.fromJson(Files.readString(path, StandardCharsets.UTF_8), JarvisConfig.class);
+                if (parsed != null) {
+                    this.enabled = parsed.enabled;
+                    this.voice = parsed.voice;
+                }
+            }
+        } catch (Throwable t) {
+            JarvisMod.LOGGER.warn("[vertexjarvis] конфиг не прочитан: {}", t.toString());
+        }
+    }
+
+    public void save() {
+        try {
+            if (path == null) return;
+            Gson g = new GsonBuilder().setPrettyPrinting().create();
+            Files.writeString(path, g.toJson(this), StandardCharsets.UTF_8);
+        } catch (Throwable t) {
+            JarvisMod.LOGGER.warn("[vertexjarvis] конфиг не сохранён: {}", t.toString());
+        }
+    }
+}

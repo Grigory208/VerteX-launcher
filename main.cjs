@@ -918,6 +918,33 @@ ipcMain.handle('launch-minecraft', async (event, args) => {
         console.error('[BACKEND] VertexCore:', vcErr.message);
     }
 
+    // VertexJarvis: мод-компаньон (шар-ассистент, озвучка, команды). Тоже вне mods/.
+    try {
+        if (String(loader).toLowerCase() === 'fabric') {
+            const jvJar = path.join(__dirname, 'resources', 'jarvis', 'vertexjarvis-0.1.0.jar');
+            if (fs.existsSync(jvJar)) {
+                const jvDir = path.join(gameDirectory, '.vertexjarvis');
+                if (!fs.existsSync(jvDir)) fs.mkdirSync(jvDir, { recursive: true });
+                const jvDst = path.join(jvDir, 'vertexjarvis-0.1.0.jar');
+                fs.copyFileSync(jvJar, jvDst);
+                for (const f of fs.readdirSync(jvDir)) {
+                    if (/^vertexjarvis-\d/.test(f) && f !== 'vertexjarvis-0.1.0.jar') {
+                        try { fs.unlinkSync(path.join(jvDir, f)); } catch (e) {}
+                    }
+                }
+                // fabric.addMods принимает список путей через разделитель платформы
+                if (vcoreArg) {
+                    vcoreArg = vcoreArg + path.delimiter + jvDst;
+                    console.log('[BACKEND] ✅ VertexJarvis добавлен к -Dfabric.addMods.');
+                } else {
+                    vcoreArg = '-Dfabric.addMods=' + jvDst;
+                }
+            }
+        }
+    } catch (jvErr) {
+        console.error('[BACKEND] VertexJarvis:', jvErr.message);
+    }
+
     const launchConfig = {
       version: finalVersion,
       root: gameDirectory,
