@@ -11,6 +11,7 @@ import net.minecraft.entity.effect.StatusEffect;
 import net.minecraft.entity.effect.StatusEffectInstance;
 import net.minecraft.entity.player.HungerManager;
 import net.minecraft.item.ItemStack;
+import net.minecraft.particle.ParticleTypes;
 import net.minecraft.entity.TntEntity;
 import net.minecraft.text.Text;
 import net.minecraft.util.hit.BlockHitResult;
@@ -99,7 +100,21 @@ public final class HudRenderer {
     static final int C_HOVER   = 0xFF1A2433; // подсветка
     static final int C_TEXT    = 0xFFE2E8F0; // #E2E8F0 основной текст
     static final int C_DIM     = 0xFF8A94A6; // приглушённый
-    static final int C_ACCENT  = 0xFF00E676; // #00E676 акцент
+    static final int C_ACCENT  = 0xFF00E676; // акцент по умолчанию (#00E676)
+
+    /** текущий акцентный цвет (настраивается во вкладке «Вид»). */
+    static int accent() {
+        try {
+            return Config.accentColor(VertexCore.CONFIG.accent);
+        } catch (Throwable t) {
+            return C_ACCENT;
+        }
+    }
+
+    /** масштаб панели в целых пикселях. */
+    static int sc(String id, int v) {
+        return (int) Math.round(v * VertexCore.CONFIG.scale(id));
+    }
     static final int C_KEY_ON  = 0xFF111827; // активная клавиша
     static final int C_KEY_OFF = 0xB00A0E16; // стеклянный тёмный
     static final int C_BAD     = 0xFFFF5470; // тревожный (пинг/прочность)
@@ -116,6 +131,8 @@ public final class HudRenderer {
             updateCombo(mc);
             trackClicks();
             handleToggleSprint(mc);
+            handleToggleSneak(mc);
+            handleFullbright(mc);
 
             if (mc.player != null) {
                 if (menuOpen) handleDrag(); // перетаскивание панелей при открытом меню
@@ -150,9 +167,9 @@ public final class HudRenderer {
             try {
                 String[] lv = content(id, mc);
                 if (lv == null) continue;
-                int w = tr.getWidth(lv[0] + " ") + tr.getWidth(lv[1]) + 10;
-                drawTextWidget(id, ctx, tr, lv, w, sw - 6 - w, stackY);
-                stackY += 16; // компактный шаг, как в CM: панель 13 + зазор 3
+                int w = sc(id, tr.getWidth(lv[0] + " ") + tr.getWidth(lv[1]) + 10);
+                int used = drawTextWidget(id, ctx, tr, lv, w, sw - 6 - w, stackY);
+                stackY += used + 3; // компактный шаг, как в CM: панель 13 + зазор 3
             } catch (Throwable t) {
                 logErr(t);
             }
@@ -280,17 +297,20 @@ public final class HudRenderer {
         return Math.max(speedEMA, 0);
     }
 
-    /** Текстовая панель «метка значение». autoX/autoY — авто-позиция, если в конфиге нет сохранённой. */
-    private static void drawTextWidget(String id, DrawContext ctx, TextRenderer tr,
-                                       String[] lv, int w, int autoX, int autoY) {
+    /** Текстовая панель «метка значение». autoX/autoY — авто-позиция, если в конфиге нет сохранённой.
+     *  Возвращает высоту панели (для шага стека). Масштаб — геометрией (рамки/отступы), шрифт 8px, как в CM. */
+    private static int drawTextWidget(String id, DrawContext ctx, TextRenderer tr,
+                                      String[] lv, int w, int autoX, int autoY) {
         int lw = tr.getWidth(lv[0] + " ");
-        int h = 13; // компакт: текст 8px + 2px сверху/снизу
+        int pad = sc(id, 5), h = sc(id, 13); // компакт: текст 8px + отступы
 
         Widget wd = place(id, w, h, autoX, autoY);
         int x = (int) wd.cx, y = (int) wd.cy;
         panel(ctx, x, y, w, h, hover(wd));
-        textL(ctx, tr, lv[0] + " ", x + 5, y + 3, C_DIM);
-        textL(ctx, tr, lv[1], x + 5 + lw, y + 3, C_TEXT);
+        int ty = y + (h - 8) / 2;
+        textL(ctx, tr, lv[0] + " ", x + pad, ty, C_DIM);
+        textL(ctx, tr, lv[1], x + pad + lw, ty, C_TEXT);
+        return h;
     }
 
     /** Назначает виджету целевую позицию (конфиг или авто) и продвигает анимацию. */
@@ -325,7 +345,7 @@ public final class HudRenderer {
     }
 
     private static void panel(DrawContext ctx, int x, int y, int w, int h, boolean hovered) {
-        ctx.fill(x - 1, y - 1, x + w + 1, y + h + 1, hovered ? C_ACCENT : C_BORDER);
+        ctx.fill(x - 1, y - 1, x + w + 1, y + h + 1, hovered ? accent() : C_BORDER);
         ctx.fill(x, y, x + w, y + h, C_KEY_OFF);
     }
 
@@ -348,10 +368,28 @@ public final class HudRenderer {
                             && mc.player.distanceTo(ehr.getEntity()) <= 4.5f) {
                         combo++;
                         lastComboHit = now;
+                        critBurst(mc, ehr.getEntity()); // кастомные частицы после крита
                     }
                 } catch (Throwable ignored) {
                 }
             }
+        } catch (Throwable t) {
+            logErr(t);
+        }
+    }
+
+    /** Кастомный всплеск частиц вокруг цели удара (клиентский визуал, как в Lunar). */
+    private static void critBurst(MinecraftClient mc, Entity target) {
+        if (!VertexCore.CONFIG.critParticles || mc.world == null) return;
+        try {
+            double x = target.getX(), y = target.getY() + target.getHeight() * 0.6, z = target.getZ();
+            for (int i = 0; i < 10; i++) {
+                double a = (Math.PI * 2 * i) / 10.0;
+                mc.world.addParticle(ParticleTypes.CRIT,
+                        x + Math.cos(a) * 0.4, y, z + Math.sin(a) * 0.4,
+                        Math.cos(a) * 0.15, 0.15, Math.sin(a) * 0.15);
+            }
+            mc.world.addParticle(ParticleTypes.ENCHANTED_HIT, x, y + 0.4, z, 0, 0.1, 0);
         } catch (Throwable t) {
             logErr(t);
         }
@@ -372,11 +410,11 @@ public final class HudRenderer {
         if (text == null) return;
 
         TextRenderer tr = mc.textRenderer;
-        int w = tr.getWidth(text) + 10, h = 13;
+        int w = sc("waila", tr.getWidth(text) + 10), h = sc("waila", 13);
         Widget wd = place("waila", w, h, (sw - w) / 2, 3);
         int x = (int) wd.cx, y = (int) wd.cy;
         panel(ctx, x, y, w, h, hover(wd));
-        ctx.drawCenteredTextWithShadow(tr, text, x + w / 2, y + 3, C_TEXT);
+        ctx.drawCenteredTextWithShadow(tr, text, x + w / 2, y + (h - 8) / 2, C_TEXT);
     }
 
     // ================= Keystrokes + CPS =================
@@ -387,11 +425,11 @@ public final class HudRenderer {
         boolean d = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_D) == GLFW.GLFW_PRESS;
         boolean space = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_SPACE) == GLFW.GLFW_PRESS;
 
-        int cell = 18, gap = 2;
+        int cell = sc("keystrokes", 18), gap = sc("keystrokes", 2);
         int gridW = cell * 3 + gap * 2;
         int gridH = (cell + gap) * 3 + cell;
 
-        Widget wd = place("keystrokes", gridW + 2, gridH + 2, 6, sh - gridH - 8);
+        Widget wd = place("keystrokes", sc("keystrokes", gridW + 2), sc("keystrokes", gridH + 2), 6, sh - gridH - 8);
         int x = (int) wd.cx + 1, y = (int) wd.cy + 1;
 
         key(ctx, mc.textRenderer, x + cell + gap, y, cell, cell, "W", w);
@@ -407,7 +445,7 @@ public final class HudRenderer {
     private static void key(DrawContext ctx, TextRenderer tr, int x, int yy, int w, int h, String text, boolean on) {
         ctx.fill(x - 1, yy - 1, x + w + 1, yy + h + 1, C_BORDER);
         ctx.fill(x, yy, x + w, yy + h, on ? C_KEY_ON : C_KEY_OFF);
-        int color = on ? C_ACCENT : C_DIM;
+        int color = on ? accent() : C_DIM;
         textC(ctx, tr, text, x + w / 2, yy + (h - 8) / 2, color);
     }
 
@@ -425,8 +463,8 @@ public final class HudRenderer {
         for (ItemStack st : slots) if (st != null && !st.isEmpty()) { any = true; break; }
         if (!any) return;
 
-        int cell = 17, pad = 1;
-        int w = slots.length * (cell + pad * 2) + 6, h = 24;
+        int cell = (int) Math.round(17 * Math.max(1.0, VertexCore.CONFIG.scale("armor"))), pad = 1; // иконки 16px — меньше 1.0 не сжимаем
+        int w = slots.length * (cell + pad * 2) + 6, h = (int) Math.round(24 * Math.max(1.0, VertexCore.CONFIG.scale("armor")));
         Widget wd = place("armor", w, h, (sw - w) / 2, sh - 84);
         int x = (int) wd.cx, y = (int) wd.cy;
         panel(ctx, x, y, w, h, hover(wd));
@@ -443,7 +481,7 @@ public final class HudRenderer {
                         float frac = 1f - (float) st.getDamage() / (float) max;
                         int bw = cell;
                         ctx.fill(ix, iy + 17, ix + bw, iy + 19, C_BG);
-                        int col = frac > 0.5f ? C_ACCENT : (frac > 0.2f ? 0xFFFFC24B : C_BAD);
+                        int col = frac > 0.5f ? accent() : (frac > 0.2f ? 0xFFFFC24B : C_BAD);
                         ctx.fill(ix, iy + 17, ix + (int) (bw * frac), iy + 19, col);
                     }
                 }
@@ -485,7 +523,8 @@ public final class HudRenderer {
 
         int wmax = 0;
         for (String s : lines) wmax = Math.max(wmax, tr.getWidth(s));
-        int w = wmax + 10, h = lines.size() * 10 + 6;
+        int w = sc("effects", wmax + 10);
+        int step = sc("effects", 10), h = lines.size() * step + 6;
 
         Widget wd = place("effects", w, h, right - w, top);
         int x = (int) wd.cx, y = (int) wd.cy;
@@ -493,7 +532,7 @@ public final class HudRenderer {
         int yy = y + 3;
         for (String s : lines) {
             textL(ctx, tr, s, x + 5, yy, C_TEXT);
-            yy += 10;
+            yy += step;
         }
     }
 
@@ -573,8 +612,64 @@ public final class HudRenderer {
             case "coords": return "Координаты";
             case "effects": return "Эффекты зелий";
             case "toggleSprint": return "Всегда бег";
+            case "toggleSneak": return "Залипание Shift";
+            case "fullbright": return "Полная яркость";
+            case "critParticles": return "Частицы при ударе";
         }
         return "?";
+    }
+
+    static String widgetLabel(String id) {
+        if (id.equals("toggleSprint")) return menuLabel(Config.IDS.length - 4);
+        for (int i = 0; i < Config.IDS.length; i++) {
+            if (Config.IDS[i].equals(id)) return menuLabel(i);
+        }
+        return "?";
+    }
+
+    // ================= ToggleSneak (залипание приседания) =================
+    private static boolean sneakOn = false;
+    private static boolean prevSneakKey = false;
+
+    private static void handleToggleSneak(MinecraftClient mc) {
+        if (mc.player == null || mc.currentScreen != null) { sneakOn = false; prevSneakKey = false; return; }
+        try {
+            boolean key = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_LEFT_SHIFT) == GLFW.GLFW_PRESS;
+            if (VertexCore.CONFIG.toggleSneak) {
+                if (key && !prevSneakKey) {
+                    sneakOn = !sneakOn;
+                    mc.player.setSneaking(sneakOn); // method_5660 (Z)V — стабилен
+                }
+            } else if (sneakOn) {
+                sneakOn = false;
+                mc.player.setSneaking(false);
+            }
+            prevSneakKey = key;
+        } catch (Throwable t) {
+            logErr(t);
+        }
+    }
+
+    // ================= Fullbright (гамма 16) =================
+    // Проверено по обеим версиям: GameOptions.getGamma = method_42473,
+    // SimpleOption.setValue = method_41748 (Ljava/lang/Object;)V — идентичны.
+    private static boolean wasFullbright = false;
+    private static long lastGammaSet = 0;
+
+    private static void handleFullbright(MinecraftClient mc) {
+        try {
+            boolean on = VertexCore.CONFIG.fullbright;
+            if (on && (!wasFullbright || System.currentTimeMillis() - lastGammaSet > 3000)) {
+                mc.options.getGamma().setValue(16.0); // ваниль зажимает только при записи в options.txt
+                wasFullbright = true;
+                lastGammaSet = System.currentTimeMillis();
+            } else if (!on && wasFullbright) {
+                mc.options.getGamma().setValue(1.0);
+                wasFullbright = false;
+            }
+        } catch (Throwable t) {
+            logErr(t);
+        }
     }
 
     // ================= ToggleSprint =================

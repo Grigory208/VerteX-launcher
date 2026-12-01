@@ -35,9 +35,16 @@ public final class Config {
     public boolean armor = true;       // броня + предметы в руках
     // ==== поведение ====
     public boolean toggleSprint = true; // всегда бег
+    public boolean toggleSneak = false; // залипание приседания (левый Shift)
+    public boolean fullbright = false;  // максимальная яркость (гамма 16)
+    public boolean critParticles = true; // кастомные частицы при ударе
 
     /** Сохранённые позиции панелей: id -> [x, y] в GUI-координатах. Нет записи — авто-позиция. */
     public Map<String, int[]> positions = new LinkedHashMap<>();
+    /** Масштаб панелей: id -> множитель (0.5–2.0). Нет записи — 1.0. */
+    public Map<String, Double> scales = new LinkedHashMap<>();
+    /** Цвет акцента: имя пресета (accentName). */
+    public String accent = "green";
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
@@ -64,8 +71,27 @@ public final class Config {
             case "coords":      return coords;
             case "effects":     return effects;
             case "toggleSprint": return toggleSprint;
+            case "toggleSneak":  return toggleSneak;
+            case "fullbright":   return fullbright;
+            case "critParticles": return critParticles;
             default:            return false;
         }
+    }
+
+    /** множитель масштаба панели (1.0 по умолчанию). */
+    public double scale(String id) {
+        Double s = scales.get(id);
+        return s == null ? 1.0 : s;
+    }
+
+    public void setScale(String id, double s) {
+        s = Math.max(0.5, Math.min(2.0, Math.round(s * 10.0) / 10.0));
+        if (Math.abs(s - 1.0) < 0.05) scales.remove(id); else scales.put(id, s);
+    }
+
+    public void resetWidget(String id) {
+        positions.remove(id);
+        scales.remove(id);
     }
 
     public void set(String id, boolean v) {
@@ -87,6 +113,9 @@ public final class Config {
             case "coords" -> coords = v;
             case "effects" -> effects = v;
             case "toggleSprint" -> toggleSprint = v;
+            case "toggleSneak" -> toggleSneak = v;
+            case "fullbright" -> fullbright = v;
+            case "critParticles" -> critParticles = v;
         }
     }
 
@@ -102,6 +131,12 @@ public final class Config {
                     }
                     if (parsed.positions != null) {
                         this.positions = parsed.positions;
+                    }
+                    if (parsed.scales != null) {
+                        this.scales = parsed.scales;
+                    }
+                    if (parsed.accent != null) {
+                        this.accent = parsed.accent;
                     }
                 }
             }
@@ -122,6 +157,26 @@ public final class Config {
     public static final String[] IDS = {
             "keystrokes", "fps", "ping", "server", "memory", "clock", "direction",
             "speed", "reach", "combo", "tnt", "waila", "armor", "saturation",
-            "coords", "effects", "toggleSprint"
+            "coords", "effects", "toggleSprint", "toggleSneak", "fullbright", "critParticles"
     };
+
+    /** панели, у которых есть виджет на экране (для вкладки «Вид»). */
+    public static final String[] VIEW_IDS = {
+            "keystrokes", "fps", "ping", "server", "memory", "clock", "direction",
+            "speed", "reach", "combo", "tnt", "waila", "armor", "saturation",
+            "coords", "effects"
+    };
+
+    /** пресеты акцентного цвета: имя -> ARGB. */
+    public static final String[] ACCENT_NAMES = {"green", "cyan", "orange", "purple", "red", "white"};
+    public static final int[] ACCENT_COLORS = {
+            0xFF00E676, 0xFF00D4FF, 0xFFFF9F43, 0xFFB388FF, 0xFFFF5470, 0xFFE2E8F0
+    };
+
+    public static int accentColor(String name) {
+        for (int i = 0; i < ACCENT_NAMES.length; i++) {
+            if (ACCENT_NAMES[i].equals(name)) return ACCENT_COLORS[i];
+        }
+        return ACCENT_COLORS[0];
+    }
 }
