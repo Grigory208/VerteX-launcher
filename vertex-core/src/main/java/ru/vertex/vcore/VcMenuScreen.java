@@ -50,6 +50,9 @@ public final class VcMenuScreen extends Screen {
         // super.render не вызываем — фон рисуем сами (fill по всему экрану)
         try {
             MinecraftClient mc = MinecraftClient.getInstance();
+            // рисуем игровой слой ДО меню: если HUD не рисуется за Screen в этой версии —
+            // рендерим сами (панели видны и их можно тащить); если рисуется — дедупликация пропустит
+            HudRenderer.renderBehindScreen(ctx, mc);
             HudRenderer.updateMouse();
             double mouseX = HudRenderer.mouseX, mouseY = HudRenderer.mouseY;
             TextRenderer tr = mc.textRenderer;
@@ -82,11 +85,11 @@ public final class VcMenuScreen extends Screen {
 
             if (!view) {
                 drawModules(ctx, tr, mc, gridTop, rows, mouseX, mouseY);
-                HudRenderer.textC(ctx, tr, "ЛКМ — вкл/выкл · Esc/правый Shift — закрыть · панели можно тащить мышкой",
+                HudRenderer.textC(ctx, tr, "ЛКМ — вкл/выкл · ПАНЕЛИ ТАЩИ МЫШКОЙ ПО ЭКРАНУ · Esc — закрыть",
                         panelX + panelW / 2, panelY + panelH - 10, HudRenderer.C_DIM);
             } else {
                 drawView(ctx, tr, mc, gridTop, rows, mouseX, mouseY, acc);
-                HudRenderer.textC(ctx, tr, "ЛКМ — выбор панели · −/+ размер · сброс поз. · цвет акцента · Esc — закрыть",
+                HudRenderer.textC(ctx, tr, "−/+ размер · сброс поз. · цвет · ПОЗИЦИЮ — ТАЩИ МЫШКОЙ · Esc — закрыть",
                         panelX + panelW / 2, panelY + panelH - 10, HudRenderer.C_DIM);
             }
 

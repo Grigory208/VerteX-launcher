@@ -127,17 +127,44 @@ public final class HudRenderer {
             window = mc.getWindow().getHandle();
             // меню теперь настоящий Screen (как в CM): курсор свободен, игра не получает клики
             menuOpen = mc.currentScreen instanceof VcMenuScreen;
+            lastFrameNanos = System.nanoTime();
             handleMenuKey(mc);
             updateCombo(mc);
             trackClicks();
             handleToggleSprint(mc);
             handleToggleSneak(mc);
             handleFullbright(mc);
+            renderGameplay(ctx, mc);
+        } catch (Throwable t) {
+            logErr(t);
+        }
+    }
 
-            if (mc.player != null) {
-                if (menuOpen) handleDrag(); // перетаскивание панелей при открытом меню
-                drawWidgets(ctx, mc);
-            }
+    /** Время последнего HUD-кадра — для дедупликации рендера за Screen. */
+    private static long lastFrameNanos = 0;
+
+    /** Игровой слой: drag + виджеты. Общий для onHud и VcMenuScreen. */
+    public static void renderGameplay(DrawContext ctx, MinecraftClient mc) {
+        if (mc.player == null) return;
+        try {
+            if (VertexCore.CONFIG.pet) drawPet(ctx, mc);
+            if (menuOpen) handleDrag(); // перетаскивание панелей при открытом меню
+            drawWidgets(ctx, mc);
+        } catch (Throwable t) {
+            logErr(t);
+        }
+    }
+
+    /** Вызывается из VcMenuScreen.render. Если в этой версии InGameHud НЕ рисуется
+     *  за Screen (lastFrameNanos старый) — рисуем игровой слой сами, чтобы панели
+     *  были видны и их можно было тащить прямо в меню (как в CM). Если HUD уже
+     *  отрисовался в этом кадре — пропускаем (без двойного рендера). */
+    public static void renderBehindScreen(DrawContext ctx, MinecraftClient mc) {
+        if (System.nanoTime() - lastFrameNanos < 4_000_000L) return; // HUD уже рисовал этот кадр
+        try {
+            menuOpen = mc.currentScreen instanceof VcMenuScreen;
+            updateMouse();
+            renderGameplay(ctx, mc);
         } catch (Throwable t) {
             logErr(t);
         }
@@ -345,8 +372,33 @@ public final class HudRenderer {
     }
 
     private static void panel(DrawContext ctx, int x, int y, int w, int h, boolean hovered) {
-        ctx.fill(x - 1, y - 1, x + w + 1, y + h + 1, hovered ? accent() : C_BORDER);
+        // при открытом меню все панели в "режиме редактирования": обводка акцентом (как в CM),
+        // подсказывая, что их можно тащить мышкой
+        int border;
+        if (hovered) border = accent();
+        else if (menuOpen) border = (accent() & 0x00FFFFFF) | 0x60000000;
+        else border = C_BORDER;
+        ctx.fill(x - 1, y - 1, x + w + 1, y + h + 1, border);
         ctx.fill(x, y, x + w, y + h, C_KEY_OFF);
+    }
+
+    // ================= Питомец (летающий предмет за курсором) =================
+    private static float petX = -1, petY = -1;
+
+    private static void drawPet(DrawContext ctx, MinecraftClient mc) {
+        try {
+            ItemStack st = mc.player.getMainHandStack();
+            if (st == null || st.isEmpty()) return;
+            updateMouse(); // курсор нужен даже с закрытым меню
+            if (petX < 0) { petX = (float) mouseX - 8; petY = (float) mouseY - 14; }
+            // хвост: предмет плавно догоняет курсор с инерцией
+            petX += ((float) mouseX - 8 - petX) * 0.12f;
+            petY += ((float) mouseY - 14 - petY) * 0.12f;
+            float bob = (float) Math.sin(System.currentTimeMillis() / 300.0) * 2.0f;
+            ctx.drawItem(st, (int) petX, (int) (petY + bob), 0);
+        } catch (Throwable t) {
+            logErr(t);
+        }
     }
 
     // ================= комбо-счётчик =================
@@ -615,6 +667,7 @@ public final class HudRenderer {
             case "toggleSneak": return "Залипание Shift";
             case "fullbright": return "Полная яркость";
             case "critParticles": return "Частицы при ударе";
+            case "pet": return "Питомец (за курсором)";
         }
         return "?";
     }
@@ -651,22 +704,49 @@ public final class HudRenderer {
     }
 
     // ================= Fullbright (гамма 16) =================
-    // Проверено по обеим версиям: GameOptions.getGamma = method_42473,
-    // SimpleOption.setValue = method_41748 (Ljava/lang/Object;)V — идентичны.
+    // ВАЖНО: ваниль валидирует SimpleOption.setValue — гамма жёстко 0.0..1.0,
+    // значение 16 отбрасывается (в лог: "Illegal option value 16.0 for Яркость")
+    // и сбрасывается в дефолт. Поэтому пишем напрямую в поле value
+    // (field_37868, Ljava/lang/Object; — идентично в 1.21.1 и 1.21.11) через рефлексию
+    // по intermediary-имени, как делает Gamma Utils. Работает независимо от валидатора.
     private static boolean wasFullbright = false;
     private static long lastGammaSet = 0;
+    private static double savedGamma = 1.0;
+    private static java.lang.reflect.Field gammaField;
 
     private static void handleFullbright(MinecraftClient mc) {
         try {
             boolean on = VertexCore.CONFIG.fullbright;
-            if (on && (!wasFullbright || System.currentTimeMillis() - lastGammaSet > 3000)) {
-                mc.options.getGamma().setValue(16.0); // ваниль зажимает только при записи в options.txt
+            long now = System.currentTimeMillis();
+            if (on && !wasFullbright) {
+                setGammaRaw(mc, 16.0, true); // запоминаем исходную гамму игрока
                 wasFullbright = true;
-                lastGammaSet = System.currentTimeMillis();
+                lastGammaSet = now;
+            } else if (on && now - lastGammaSet > 3000) {
+                setGammaRaw(mc, 16.0, false); // повтор, если ваниль/настройки сбросили
             } else if (!on && wasFullbright) {
-                mc.options.getGamma().setValue(1.0);
+                setGammaRaw(mc, savedGamma, false);
                 wasFullbright = false;
             }
+        } catch (Throwable t) {
+            logErr(t);
+        }
+    }
+
+    private static void setGammaRaw(MinecraftClient mc, double v, boolean remember) {
+        try {
+            Object opt = mc.options.getGamma();
+            if (opt == null) return;
+            if (gammaField == null) {
+                gammaField = opt.getClass().getDeclaredField("field_37868");
+                gammaField.setAccessible(true);
+            }
+            if (remember) {
+                Object cur = gammaField.get(opt);
+                if (cur instanceof Number n) savedGamma = n.doubleValue();
+            }
+            gammaField.set(opt, v);
+            lastGammaSet = System.currentTimeMillis();
         } catch (Throwable t) {
             logErr(t);
         }

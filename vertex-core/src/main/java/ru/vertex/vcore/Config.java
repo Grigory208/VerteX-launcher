@@ -38,6 +38,8 @@ public final class Config {
     public boolean toggleSneak = false; // залипание приседания (левый Shift)
     public boolean fullbright = false;  // максимальная яркость (гамма 16)
     public boolean critParticles = true; // кастомные частицы при ударе
+    // ==== косметика ====
+    public boolean pet = true;           // летающий предмет-питомец за курсором (как в Lunar)
 
     /** Сохранённые позиции панелей: id -> [x, y] в GUI-координатах. Нет записи — авто-позиция. */
     public Map<String, int[]> positions = new LinkedHashMap<>();
@@ -74,6 +76,7 @@ public final class Config {
             case "toggleSneak":  return toggleSneak;
             case "fullbright":   return fullbright;
             case "critParticles": return critParticles;
+            case "pet":          return pet;
             default:            return false;
         }
     }
@@ -116,6 +119,7 @@ public final class Config {
             case "toggleSneak" -> toggleSneak = v;
             case "fullbright" -> fullbright = v;
             case "critParticles" -> critParticles = v;
+            case "pet" -> pet = v;
         }
     }
 
@@ -157,7 +161,8 @@ public final class Config {
     public static final String[] IDS = {
             "keystrokes", "fps", "ping", "server", "memory", "clock", "direction",
             "speed", "reach", "combo", "tnt", "waila", "armor", "saturation",
-            "coords", "effects", "toggleSprint", "toggleSneak", "fullbright", "critParticles"
+            "coords", "effects", "toggleSprint", "toggleSneak", "fullbright", "critParticles",
+            "pet"
     };
 
     /** панели, у которых есть виджет на экране (для вкладки «Вид»). */
