@@ -11,8 +11,9 @@ import org.lwjgl.glfw.GLFW;
  * Меню модулей — настоящий Screen (как в CM-клиенте): курсор свободен,
  * игра не получает клики (не бьёшь мобов и не копаешь, пока переключаешь).
  *
- * Две вкладки: «Модули» (тумблеры) и «Вид» (позиция/размер/цвет панелей).
- * Позиции также можно менять перетаскиванием панелей прямо в игре при открытом меню.
+ * Три вкладки: «Модули» (тумблеры), «Вид» (масштаб/цвет/сброс) и «Перемещ.» —
+ * режим редактирования: панели рисуются ПОВЕРХ меню и таскаются мышкой (как в CM).
+ * На остальных вкладках drag выключен — панели не мерцают и не прыгают.
  *
  * Совместимость версий: super.render НЕ вызываем (рендерим всё сами через
  * DrawContext-примитивы, стабильные в 1.21.1 и 1.21.11). Методы ввода Screen
@@ -45,6 +46,11 @@ public final class VcMenuScreen extends Screen {
         return mx >= panelX && mx < panelX + panelW && my >= panelY && my < panelY + panelH;
     }
 
+    /** режим редактирования активен? (для HudRenderer.onHud) */
+    static boolean isEditTab() {
+        return menuTab == 2;
+    }
+
     @Override
     public void render(DrawContext ctx, int mx, int my, float delta) {
         // super.render не вызываем — фон рисуем сами (fill по всему экрану)
@@ -52,7 +58,9 @@ public final class VcMenuScreen extends Screen {
             MinecraftClient mc = MinecraftClient.getInstance();
             // рисуем игровой слой ДО меню: если HUD не рисуется за Screen в этой версии —
             // рендерим сами (панели видны и их можно тащить); если рисуется — дедупликация пропустит
-            HudRenderer.renderBehindScreen(ctx, mc);
+            // Режим редактирования: drag и обводка панелей активны ТОЛЬКО на вкладке «Перемещ.» —
+            // на остальных вкладках панели рисуются один раз за кадр в onHud (за меню, без мерцания).
+            HudRenderer.menuOpen = menuTab == 2;
             HudRenderer.updateMouse();
             double mouseX = HudRenderer.mouseX, mouseY = HudRenderer.mouseY;
             TextRenderer tr = mc.textRenderer;
@@ -61,11 +69,12 @@ public final class VcMenuScreen extends Screen {
             int sh = mc.getWindow().getScaledHeight();
 
             boolean view = menuTab == 1;
-            int listN = view ? Config.VIEW_IDS.length : Config.IDS.length;
-            int rows = (listN + COLS - 1) / COLS;
+            boolean edit = menuTab == 2;
+            int listN = view ? Config.VIEW_IDS.length : (edit ? 0 : Config.IDS.length);
+            int rows = Math.max(1, (listN + COLS - 1) / COLS);
 
             panelW = PAD + CELL_W + COL_GAP + CELL_W + PAD;
-            panelH = HEADER_H + TAB_H + rows * ROW_H + (view ? CTRL_H * 2 + 4 : 0) + FOOTER_H + 4;
+            panelH = HEADER_H + TAB_H + (edit ? 0 : rows * ROW_H) + (view ? CTRL_H * 2 + 4 : 0) + FOOTER_H + 4;
             panelX = (sw - panelW) / 2;
             panelY = (sh - panelH) / 2;
 
@@ -76,20 +85,27 @@ public final class VcMenuScreen extends Screen {
 
             HudRenderer.textC(ctx, tr, "VerteX HUD", panelX + panelW / 2, panelY + 6, acc);
 
-            // вкладки
+            // вкладки: Модули / Вид / Перемещ. (режим редактирования, как в CM)
             int tabY = panelY + HEADER_H;
-            drawTab(ctx, tr, "Модули", panelX + PAD, tabY, CELL_W / 2 - 2, menuTab == 0);
-            drawTab(ctx, tr, "Вид", panelX + PAD + CELL_W / 2 + 2, tabY, CELL_W / 2 - 2, menuTab == 1);
+            int tw = (CELL_W * 2 + COL_GAP - 4) / 3;
+            drawTab(ctx, tr, "Модули", panelX + PAD, tabY, tw, menuTab == 0);
+            drawTab(ctx, tr, "Вид", panelX + PAD + tw + 2, tabY, tw, menuTab == 1);
+            drawTab(ctx, tr, "Перемещ.", panelX + PAD + (tw + 2) * 2, tabY, tw, menuTab == 2);
 
             int gridTop = tabY + TAB_H;
 
-            if (!view) {
+            if (edit) {
+                // панели ПОВЕРХ меню — видны целиком, их можно таскать мышкой (как в CM)
+                HudRenderer.renderGameplay(ctx, mc);
+                HudRenderer.textC(ctx, tr, "ТАЩИ ПАНЕЛИ МЫШКОЙ ПО ЭКРАНУ · Esc — готово",
+                        panelX + panelW / 2, panelY + panelH - 10, HudRenderer.C_DIM);
+            } else if (!view) {
                 drawModules(ctx, tr, mc, gridTop, rows, mouseX, mouseY);
-                HudRenderer.textC(ctx, tr, "ЛКМ — вкл/выкл · ПАНЕЛИ ТАЩИ МЫШКОЙ ПО ЭКРАНУ · Esc — закрыть",
+                HudRenderer.textC(ctx, tr, "ЛКМ — вкл/выкл · Размер/цвет — «Вид» · Перетащить — «Перемещ.» · Esc — закрыть",
                         panelX + panelW / 2, panelY + panelH - 10, HudRenderer.C_DIM);
             } else {
                 drawView(ctx, tr, mc, gridTop, rows, mouseX, mouseY, acc);
-                HudRenderer.textC(ctx, tr, "−/+ размер · сброс поз. · цвет · ПОЗИЦИЮ — ТАЩИ МЫШКОЙ · Esc — закрыть",
+                HudRenderer.textC(ctx, tr, "−/+ размер · сброс поз. · цвет · Перетащить — «Перемещ.» · Esc — закрыть",
                         panelX + panelW / 2, panelY + panelH - 10, HudRenderer.C_DIM);
             }
 
@@ -198,7 +214,8 @@ public final class VcMenuScreen extends Screen {
     private void pollInput(MinecraftClient mc) {
         long win = mc.getWindow().getHandle();
         boolean view = menuTab == 1;
-        int n = view ? Config.VIEW_IDS.length : Config.IDS.length;
+        boolean edit = menuTab == 2;
+        int n = view ? Config.VIEW_IDS.length : (edit ? 0 : Config.IDS.length);
         int rows = (n + COLS - 1) / COLS;
 
         boolean up = GLFW.glfwGetKey(win, GLFW.GLFW_KEY_UP) == GLFW.GLFW_PRESS;
@@ -213,14 +230,16 @@ public final class VcMenuScreen extends Screen {
         boolean plus = GLFW.glfwGetKey(win, GLFW.GLFW_KEY_EQUAL) == GLFW.GLFW_PRESS
                 || GLFW.glfwGetKey(win, GLFW.GLFW_KEY_KP_ADD) == GLFW.GLFW_PRESS;
 
-        if (tab && !prevTab) menuTab = menuTab == 0 ? 1 : 0;
-        if (up && !prevUp) moveSel(n, -1);
-        if (down && !prevDown) moveSel(n, 1);
-        if (left && !prevLeft) moveSel(n, -rows);
-        if (right && !prevRight) moveSel(n, rows);
-        if (enter && !prevEnter) {
-            if (view) cycleScale(1);
-            else HudRenderer.toggle(menuSel);
+        if (tab && !prevTab) menuTab = (menuTab + 1) % 3;
+        if (!edit) {
+            if (up && !prevUp) moveSel(n, -1);
+            if (down && !prevDown) moveSel(n, 1);
+            if (left && !prevLeft) moveSel(n, -rows);
+            if (right && !prevRight) moveSel(n, rows);
+            if (enter && !prevEnter) {
+                if (view) cycleScale(1);
+                else HudRenderer.toggle(menuSel);
+            }
         }
         if (view) {
             if (minus && !prevMinus) cycleScale(-1);
@@ -234,11 +253,16 @@ public final class VcMenuScreen extends Screen {
             double mx2 = HudRenderer.mouseX, my2 = HudRenderer.mouseY;
             // вкладки
             int tabY = panelY + HEADER_H;
+            int tw = (CELL_W * 2 + COL_GAP - 4) / 3;
             if (my2 >= tabY && my2 < tabY + TAB_H) {
-                if (mx2 >= panelX + PAD && mx2 < panelX + PAD + CELL_W / 2 - 2) menuTab = 0;
-                else if (mx2 >= panelX + PAD + CELL_W / 2 + 2 && mx2 < panelX + PAD + CELL_W) menuTab = 1;
+                if (mx2 >= panelX + PAD && mx2 < panelX + PAD + tw) menuTab = 0;
+                else if (mx2 >= panelX + PAD + tw + 2 && mx2 < panelX + PAD + tw * 2 + 2) menuTab = 1;
+                else if (mx2 >= panelX + PAD + (tw + 2) * 2 && mx2 < panelX + PAD + (tw + 2) * 2 + tw) menuTab = 2;
             }
-            if (view) {
+            if (edit) {
+                // на вкладке «Перемещ.» клики по панели меню ничего не делают:
+                // перетаскивание панелей обрабатывает HudRenderer.handleDrag (вне панели меню)
+            } else if (view) {
                 if (inBox(mx2, my2, ctrlMinus)) cycleScale(-1);
                 else if (inBox(mx2, my2, ctrlPlus)) cycleScale(1);
                 else if (inBox(mx2, my2, ctrlReset)) resetCurrent();
@@ -264,6 +288,7 @@ public final class VcMenuScreen extends Screen {
     }
 
     private void moveSel(int n, int d) {
+        if (menuTab == 2) return; // на вкладке «Перемещ.» списка нет
         if (menuTab == 1) viewSel = (viewSel + n + d) % n;
         else menuSel = (menuSel + n + d) % n;
     }

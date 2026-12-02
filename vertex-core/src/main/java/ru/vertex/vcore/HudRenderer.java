@@ -67,7 +67,8 @@ public final class HudRenderer {
     private static boolean prevDragLMB = false;
 
     // меню — настоящий Screen (VcMenuScreen); тут только флаг «открыто» для drag/hover
-    private static boolean menuOpen = false;
+    /** true только в режиме редактирования (вкладка «Перемещ.»); меняет VcMenuScreen. */
+    static boolean menuOpen = false;
 
     // drag
     private static String dragId = null;
@@ -95,9 +96,9 @@ public final class HudRenderer {
     private static final SimpleDateFormat TIME_FMT = new SimpleDateFormat("HH:mm:ss");
 
     // ===== палитра лаунчера VerteX (src/index.css) =====
-    static final int C_BG      = 0xF00A0E16; // #0A0E16 фон
-    static final int C_BORDER  = 0xFF243044; // #243044 рамки
-    static final int C_HOVER   = 0xFF1A2433; // подсветка
+    static final int C_BG      = 0x8C0A0E16; // #0A0E16 фон, полупрозрачный (45%) — виджеты просвечивают
+    static final int C_BORDER  = 0xB4243044; // #243044 рамки, полупрозрачные
+    static final int C_HOVER   = 0x8C1A2433; // подсветка, полупрозрачная
     static final int C_TEXT    = 0xFFE2E8F0; // #E2E8F0 основной текст
     static final int C_DIM     = 0xFF8A94A6; // приглушённый
     static final int C_ACCENT  = 0xFF00E676; // акцент по умолчанию (#00E676)
@@ -115,8 +116,8 @@ public final class HudRenderer {
     static int sc(String id, int v) {
         return (int) Math.round(v * VertexCore.CONFIG.scale(id));
     }
-    static final int C_KEY_ON  = 0xFF111827; // активная клавиша
-    static final int C_KEY_OFF = 0xB00A0E16; // стеклянный тёмный
+    static final int C_KEY_ON  = 0x99111827; // активная клавиша, полупрозрачная
+    static final int C_KEY_OFF = 0x600A0E16; // стеклянный тёмный
     static final int C_BAD     = 0xFFFF5470; // тревожный (пинг/прочность)
 
     private HudRenderer() {}
@@ -126,8 +127,8 @@ public final class HudRenderer {
         try {
             window = mc.getWindow().getHandle();
             // меню теперь настоящий Screen (как в CM): курсор свободен, игра не получает клики
-            menuOpen = mc.currentScreen instanceof VcMenuScreen;
-            lastFrameNanos = System.nanoTime();
+            // drag/обводка только в режиме редактирования — вкладка «Перемещ.» меню
+            menuOpen = mc.currentScreen instanceof VcMenuScreen && VcMenuScreen.isEditTab();
             handleMenuKey(mc);
             updateCombo(mc);
             trackClicks();
@@ -140,31 +141,13 @@ public final class HudRenderer {
         }
     }
 
-    /** Время последнего HUD-кадра — для дедупликации рендера за Screen. */
-    private static long lastFrameNanos = 0;
-
-    /** Игровой слой: drag + виджеты. Общий для onHud и VcMenuScreen. */
+    /** Игровой слой: drag + виджеты. Общий для onHud и VcMenuScreen (вкладка «Перемещ.»). */
     public static void renderGameplay(DrawContext ctx, MinecraftClient mc) {
         if (mc.player == null) return;
         try {
             if (VertexCore.CONFIG.pet) drawPet(ctx, mc);
             if (menuOpen) handleDrag(); // перетаскивание панелей при открытом меню
             drawWidgets(ctx, mc);
-        } catch (Throwable t) {
-            logErr(t);
-        }
-    }
-
-    /** Вызывается из VcMenuScreen.render. Если в этой версии InGameHud НЕ рисуется
-     *  за Screen (lastFrameNanos старый) — рисуем игровой слой сами, чтобы панели
-     *  были видны и их можно было тащить прямо в меню (как в CM). Если HUD уже
-     *  отрисовался в этом кадре — пропускаем (без двойного рендера). */
-    public static void renderBehindScreen(DrawContext ctx, MinecraftClient mc) {
-        if (System.nanoTime() - lastFrameNanos < 4_000_000L) return; // HUD уже рисовал этот кадр
-        try {
-            menuOpen = mc.currentScreen instanceof VcMenuScreen;
-            updateMouse();
-            renderGameplay(ctx, mc);
         } catch (Throwable t) {
             logErr(t);
         }
@@ -348,13 +331,17 @@ public final class HudRenderer {
 
         Widget wd = widgets.computeIfAbsent(id, Widget::new);
         wd.w = w; wd.h = h;
-        int[] saved = VertexCore.CONFIG.positions.get(id);
-        if (saved != null && saved.length >= 2) {
-            wd.tx = Math.max(0, Math.min(saved[0], sw - w));
-            wd.ty = Math.max(0, Math.min(saved[1], sh - h));
-        } else {
-            wd.tx = autoX;
-            wd.ty = autoY;
+        if (!id.equals(dragId)) {
+            // во время drag цель уже ведёт мышка — НЕ перетирать из конфига/авто,
+            // иначе панель «прыгает» назад на место каждый кадр и drag не работает
+            int[] saved = VertexCore.CONFIG.positions.get(id);
+            if (saved != null && saved.length >= 2) {
+                wd.tx = Math.max(0, Math.min(saved[0], sw - w));
+                wd.ty = Math.max(0, Math.min(saved[1], sh - h));
+            } else {
+                wd.tx = autoX;
+                wd.ty = autoY;
+            }
         }
         animate(wd);
         return wd;

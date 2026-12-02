@@ -23,4 +23,4 @@ dist-ssr
 .env
 
 # локальные ресурсы (authlib-injector качается на месте)
-resources/
+/resources/

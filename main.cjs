@@ -899,14 +899,14 @@ ipcMain.handle('launch-minecraft', async (event, args) => {
     let vcoreArg = null;
     try {
         if (String(loader).toLowerCase() === 'fabric') {
-            const vcJar = path.join(__dirname, 'resources', 'vcore', 'vertexcore-1.0.6.jar');
+            const vcJar = path.join(__dirname, 'resources', 'vcore', 'vertexcore-1.0.7.jar');
             if (fs.existsSync(vcJar)) {
                 const vcDir = path.join(gameDirectory, '.vertexcore');
                 if (!fs.existsSync(vcDir)) fs.mkdirSync(vcDir, { recursive: true });
-                const vcDst = path.join(vcDir, 'vertexcore-1.0.6.jar');
+                const vcDst = path.join(vcDir, 'vertexcore-1.0.7.jar');
                 fs.copyFileSync(vcJar, vcDst);
                 for (const f of fs.readdirSync(vcDir)) {
-                    if (/^vertexcore-\d/.test(f) && f !== 'vertexcore-1.0.6.jar') {
+                    if (/^vertexcore-\d/.test(f) && f !== 'vertexcore-1.0.7.jar') {
                         try { fs.unlinkSync(path.join(vcDir, f)); } catch (e) {}
                     }
                 }
@@ -921,14 +921,14 @@ ipcMain.handle('launch-minecraft', async (event, args) => {
     // VertexJarvis: мод-компаньон (шар-ассистент, озвучка, команды). Тоже вне mods/.
     try {
         if (String(loader).toLowerCase() === 'fabric') {
-            const jvJar = path.join(__dirname, 'resources', 'jarvis', 'vertexjarvis-0.2.0.jar');
+            const jvJar = path.join(__dirname, 'resources', 'jarvis', 'vertexjarvis-0.2.1.jar');
             if (fs.existsSync(jvJar)) {
                 const jvDir = path.join(gameDirectory, '.vertexjarvis');
                 if (!fs.existsSync(jvDir)) fs.mkdirSync(jvDir, { recursive: true });
-                const jvDst = path.join(jvDir, 'vertexjarvis-0.2.0.jar');
+                const jvDst = path.join(jvDir, 'vertexjarvis-0.2.1.jar');
                 fs.copyFileSync(jvJar, jvDst);
                 for (const f of fs.readdirSync(jvDir)) {
-                    if (/^vertexjarvis-\d/.test(f) && f !== 'vertexjarvis-0.2.0.jar') {
+                    if (/^vertexjarvis-\d/.test(f) && f !== 'vertexjarvis-0.2.1.jar') {
                         try { fs.unlinkSync(path.join(jvDir, f)); } catch (e) {}
                     }
                 }
