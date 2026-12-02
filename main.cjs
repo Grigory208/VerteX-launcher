@@ -11,16 +11,25 @@ const { execSync } = require('child_process');
 
 const { vanilla, fabric, quilt, forge, neoforge } = require('tomate-loaders');
 // ⬇️ ПОДКЛЮЧАЕМ НАШ МЕНЕДЖЕР СКИНОВ ⬇️
-const { applyWideSkin } = require('./skin-manager');
+const { applyWideSkin, packFormatFor } = require('./skin-manager');
+
+// Сервер скинов VerteX (Express, деплой на layero): своя база → Mojang → внешние хостинги.
+// Репо сервера: Grigory208/express-js-on-vercel. Можно переопределить через env VERTEX_SKIN_SERVER.
+const SKIN_SERVER_URL = (process.env.VERTEX_SKIN_SERVER || 'https://express-js-on-vercel-main.layero.app').replace(/\/+$/, '');
 
 app.setName('Vertex Launcher');
+
+// Фоновые ошибки (например, оборвавшийся фоновый запрос) — пишем в лог одной строкой, без «взрыва».
+process.on('unhandledRejection', (reason) => {
+  console.warn('[BACKEND] фоновая ошибка (на работу не повлияла):', reason && reason.message ? reason.message : reason);
+});
 
 let mainWindow = null;
 let gameProcess = null;
 let pendingDeepLink = null;
 
 const SETTINGS_FILE = path.join(app.getPath('userData'), 'launcher-settings.json');
-const DEFAULT_SETTINGS = { maxStorageGb: 50, gamePath: '' };
+const DEFAULT_SETTINGS = { maxStorageGb: 50, gamePath: '', javaFlavor: 'graalvm' };
 
 function getGameDirectory(customPath) {
   return customPath && customPath.trim() !== '' ? customPath : path.join(app.getPath('userData'), 'minecraft');
@@ -67,6 +76,337 @@ function getDiskInfo() {
   }
   return 'Unknown';
 }
+const JARVIS_OLLAMA_URL = 'http://localhost:11434/api/chat';
+const JARVIS_OLLAMA_MODEL = 'qwen2.5:0.5b-instruct';
+const JARVIS_SYSTEM_PROMPT = [
+  'Ты — JARVIS, встроенный текстовый ассистент лаунчера VerteX (Minecraft).',
+  'Отвечай по-русски, кратко и по делу, нейтральным техническим тоном.',
+  'Ты помогаешь: собрать модпак, проверить совместимость модов, найти моды в Modrinth,',
+  'объяснить ошибки запуска игры и подсказать настройки.',
+  'Также умеешь писать моды: команда «создай мод <название>» создаёт каркас Fabric-мода (Java + Gradle + fabric.mod.json) в папке jarvis-mods.',
+  'Еще ты художник: команды «нарисуй текстуру <опиши>», «нарисуй скин <опиши>», «нарисуй плащ <опиши>» рисуют пиксель-арт (предметы 16x16, HUD-панели, скины, плащи) прямо в чате; подбирай уместные цвета.',
+  'Когда просишь написать код для мода — выдавай Java/Kotlin код в markdown-блоках ``` и объясняй, в какой файл положить.',
+].join(' ');
+
+async function fetchTimeout(url, options, ms) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  try { return await fetch(url, { ...options, signal: ctrl.signal }); }
+  finally { clearTimeout(timer); }
+}
+
+async function jarvisAskOllama(messages) {
+  const res = await fetchTimeout(JARVIS_OLLAMA_URL, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: JARVIS_OLLAMA_MODEL, messages, stream: false }),
+  }, 120000);
+  if (!res.ok) throw new Error(`Ollama HTTP ${res.status}`);
+  const data = await res.json();
+  const text = data && data.message && data.message.content;
+  if (!text || !String(text).trim()) throw new Error('Ollama: пустой ответ');
+  return String(text).trim();
+}
+
+async function jarvisAskPollinations(messages) {
+  const res = await fetchTimeout('https://text.pollinations.ai/openai', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'openai-fast', messages, private: true }),
+  }, 120000);
+  if (!res.ok) throw new Error(`Pollinations HTTP ${res.status}`);
+  const data = await res.json();
+  const text = data && data.choices && data.choices[0] &&
+    data.choices[0].message && data.choices[0].message.content;
+  if (!text || !String(text).trim()) throw new Error('Pollinations: пустой ответ');
+  return String(text).trim();
+}
+
+async function jarvisAskPollinationsText(messages) {
+  // Тот же Pollinations, но другой маршрут: POST text-эндпойнт, ответ — обычный текст, не JSON.
+  const res = await fetchTimeout('https://text.pollinations.ai/', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'openai-fast', messages, private: true }),
+  }, 120000);
+  if (!res.ok) throw new Error(`Pollinations-Text HTTP ${res.status}`);
+  const text = await res.text();
+  if (!text || !String(text).trim() || /^\s*\{\s*\}\s*$/.test(text)) throw new Error('Pollinations-Text: пустой ответ');
+  return String(text).trim();
+}
+
+async function jarvisAskDuckDuckGo(messages) {
+  // DuckDuckGo AI Chat — без ключей. Двухшаговый: status -> x-vqd-4 -> chat (SSE).
+  const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+  const st = await fetchTimeout('https://duckduckgo.com/duckchat/v1/status', {
+    headers: { 'x-vqd-accept': '1', 'User-Agent': UA },
+  }, 20000);
+  const vqd = st.headers.get('x-vqd-4') || st.headers.get('x-vqd');
+  if (!vqd) throw new Error('DDG: не выдан x-vqd-4 токен');
+  const res = await fetchTimeout('https://duckduckgo.com/duckchat/v1/chat', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json', 'x-vqd-4': vqd, 'User-Agent': UA,
+      'Accept': 'text/event-stream', 'x-vqd-hash-1': '1',
+    },
+    body: JSON.stringify({ model: 'llama-3.3-70b', messages, stream: true }),
+  }, 120000);
+  if (!res.ok) throw new Error(`DDG HTTP ${res.status}`);
+  const raw = await res.text();
+  let text = '';
+  for (const line of raw.split('\n')) {
+    const trim = line.trim();
+    if (!trim.startsWith('data:')) continue;
+    const payload = trim.slice(5).trim();
+    if (!payload || payload === '[DONE]') continue;
+    try {
+      const j = JSON.parse(payload);
+      if (typeof j.message === 'string') text += j.message;
+    } catch (_) { /* мусорная строка SSE — пропускаем */ }
+  }
+  if (!text.trim()) throw new Error('DDG: пустой ответ');
+  return text.trim();
+}
+
+async function jarvisAskHackClub(messages) {
+  // ai.hackclub.com — бесплатный OpenAI-совместимый шлюз без ключей.
+  const res = await fetchTimeout('https://ai.hackclub.com/chat/completions', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messages }),
+  }, 120000);
+  if (!res.ok) throw new Error(`HackClub HTTP ${res.status}`);
+  const data = await res.json();
+  const text = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+  if (!text || !String(text).trim()) throw new Error('HackClub: пустой ответ');
+  return String(text).trim();
+}
+
+ipcMain.handle('jarvis-chat', async (event, messages) => {
+  const chat = [{ role: 'system', content: JARVIS_SYSTEM_PROMPT }]
+    .concat(Array.isArray(messages) ? messages : []);
+  const chain = [
+    ['Ollama', () => jarvisAskOllama(chat)],
+    ['Pollinations', () => jarvisAskPollinations(chat)],
+    ['Pollinations-Text', () => jarvisAskPollinationsText(chat)],
+    ['DuckDuckGo', () => jarvisAskDuckDuckGo(chat)],
+    ['HackClub', () => jarvisAskHackClub(chat)],
+  ];
+  const errors = [];
+  for (const [label, ask] of chain) {
+    try { return await ask(); }
+    catch (e) { errors.push(`${label}: ${e.message}`); }
+  }
+  throw new Error('Мозг недоступен (' + errors.join('; ') + '). ' +
+    'Проверь интернет или запусти Ollama: ollama serve');
+});
+
+// ============================== JARVIS: каркас мода ==============================
+// Команда «создай мод <название>» — агент генерирует готовый к сборке Fabric-проект
+// (Gradle + fabric.mod.json + Java-входная точка) в <gamePath>/jarvis-mods/<modid>.
+function httpsJson(url, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    try {
+      const req = https.get(url, { timeout: timeoutMs || 10000 }, (res) => {
+        if (res.statusCode !== 200) { res.resume(); return reject(new Error(`HTTP ${res.statusCode}`)); }
+        let raw = '';
+        res.on('data', (chunk) => { raw += chunk; });
+        res.on('end', () => { try { resolve(JSON.parse(raw)); } catch (e) { reject(e); } });
+      });
+      req.on('timeout', () => req.destroy(new Error('timeout')));
+      req.on('error', reject);
+    } catch (e) { reject(e); }
+  });
+}
+
+ipcMain.handle('jarvis-scaffold-mod', async (event, opts) => {
+  try {
+    const name = String((opts && opts.name) || '').trim();
+    const gamePath = String((opts && opts.gamePath) || '').trim();
+    const mcVersion = String((opts && opts.mcVersion) || '1.21.1').trim();
+    if (!gamePath) return { success: false, error: 'Не указан путь к игре (gamePath)' };
+
+    let modid = name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'example_mod';
+    if (/^\d/.test(modid)) modid = 'mod_' + modid; // id проекта должен начинаться с буквы
+    const className = modid.split('_').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join('') || 'ExampleMod';
+    const pkg = 'com.vertex.' + modid;
+    const major = (() => {
+      const m = mcVersion.match(/^1\.(\d+)/);
+      const mm = m ? parseInt(m[1], 10) : 21;
+      if (mm >= 20 && !(mcVersion === '1.20.1' || mcVersion === '1.20.2' || mcVersion === '1.20.3' || mcVersion === '1.20.4')) return 21; // 1.20.5+
+      if (mm >= 18) return 17;
+      return 8;
+    })();
+    const optRelease = major >= 9 ? major : 8;
+
+    // Свежие версии yarn/loader/fabric-api (meta.fabricmc.net / Modrinth), с проверенным fallback.
+    let yarn = mcVersion + '+build.1';
+    let loaderVer = '0.16.14';
+    try {
+      const y = await httpsJson(`https://meta.fabricmc.net/v2/versions/yarn/${encodeURIComponent(mcVersion)}?limit=1`, 10000);
+      if (Array.isArray(y) && y[0] && y[0].version_number) yarn = y[0].version_number;
+    } catch (_) {}
+    try {
+      const l = await httpsJson('https://meta.fabricmc.net/v2/versions/loader?limit=1', 10000);
+      if (Array.isArray(l) && l[0] && l[0].version) loaderVer = l[0].version;
+    } catch (_) {}
+    let fabricApi = '0.116.1+1.21.1';
+    try {
+      const gv = JSON.stringify([mcVersion]);
+      const ld = JSON.stringify(['fabric']);
+      const f = await httpsJson(`https://api.modrinth.com/v2/project/fabric-api/version?game_versions=${encodeURIComponent(gv)}&loaders=${encodeURIComponent(ld)}`, 15000);
+      if (Array.isArray(f) && f[0]) {
+        const rel = f.find((v) => v.version_type === 'release') || f[0];
+        fabricApi = rel.version_number;
+      }
+    } catch (_) {}
+
+    const dir = path.join(gamePath, 'jarvis-mods', modid);
+    const javaDir = path.join(dir, 'src', 'main', 'java', ...pkg.split('.'));
+    fs.mkdirSync(javaDir, { recursive: true });
+    fs.mkdirSync(path.join(dir, 'src', 'main', 'resources'), { recursive: true });
+
+    const files = {};
+
+    files['gradle.properties'] =
+`org.gradle.jvmargs=-Xmx1G
+org.gradle.parallel=true
+
+minecraft_version=${mcVersion}
+yarn_mappings=${yarn}
+loader_version=${loaderVer}
+fabric_version=${fabricApi}
+
+mod_version=1.0.0
+maven_group=${pkg}
+archives_base_name=${modid}
+`;
+
+    files['settings.gradle'] =
+`pluginManagement {
+	repositories {
+		maven { name = 'Fabric'; url = 'https://maven.fabricmc.net/' }
+		mavenCentral()
+		gradlePluginPortal()
+	}
+}
+
+rootProject.name = '${modid}'
+`;
+
+    files['build.gradle'] =
+`plugins {
+	id 'fabric-loom' version '1.7-SNAPSHOT'
+	id 'maven-publish'
+}
+
+version = project.mod_version
+group = project.maven_group
+
+base {
+	archivesName = project.archives_base_name
+}
+
+dependencies {
+	minecraft "com.mojang:minecraft:\${project.minecraft_version}"
+	mappings "net.fabricmc:yarn:\${project.yarn_mappings}:v2"
+	modImplementation "net.fabricmc:fabric-loader:\${project.loader_version}"
+	modImplementation "net.fabricmc.fabric-api:fabric-api:\${project.fabric_version}"
+}
+
+processResources {
+	inputs.property "version", project.version
+	filesMatching("fabric.mod.json") {
+		expand "version": project.version
+	}
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = ${optRelease}
+}
+
+java {
+	withSourcesJar()
+	sourceCompatibility = JavaVersion.VERSION_${major === 8 ? 1 : major}
+	targetCompatibility = JavaVersion.VERSION_${major === 8 ? 1 : major}
+}
+`;
+
+    files[`src/main/resources/fabric.mod.json`] = JSON.stringify({
+      schemaVersion: 1,
+      id: modid,
+      version: '${version}',
+      name: name || modid,
+      description: 'Каркас мода, создан агентом JARVIS в VerteX Launcher',
+      authors: ['Grigory208'],
+      license: 'MIT',
+      environment: '*',
+      entrypoints: { main: [pkg + '.' + className] },
+      depends: {
+        fabricloader: '>=' + loaderVer,
+        fabric: '*',
+        minecraft: '~' + mcVersion,
+        java: '>=' + major,
+      },
+    }, null, 2);
+
+    files[`src/main/java/${pkg.replace(/\./g, '/')}/${className}.java`] =
+`package ${pkg};
+
+import net.fabricmc.api.ModInitializer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+public class ${className} implements ModInitializer {
+	public static final String MOD_ID = "${modid}";
+	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
+
+	@Override
+	public void onInitialize() {
+		LOGGER.info("[JARVIS] Мод {} инициализирован!", MOD_ID);
+		// TODO: опиши здесь фичи мода. JARVIS в чате лаунчера подскажет код —
+		// попроси «как сделать <фича> в fabric ${mcVersion}» и он выдаст готовый блок.
+	}
+}
+`;
+
+    for (const [rel, content] of Object.entries(files)) {
+      fs.writeFileSync(path.join(dir, rel), content, 'utf8');
+    }
+
+    console.log(`[JARVIS] Каркас мода создан: ${dir}`);
+    return {
+      success: true,
+      modid,
+      dir,
+      mcVersion,
+      yarn,
+      loaderVer,
+      fabricApi,
+      javaVersion: major,
+      files: Object.keys(files),
+    };
+  } catch (e) {
+    console.error('[JARVIS] Ошибка генерации каркаса мода:', e);
+    return { success: false, error: e.message };
+  }
+});
+
+ipcMain.handle('jarvis-save-image', async (event, opts) => {
+  try {
+    const dataUrl = String((opts && opts.dataUrl) || '');
+    const fileName = String((opts && opts.fileName) || `tex-${Date.now()}.png`);
+    const gamePath = String((opts && opts.gamePath) || '').trim();
+    const m = dataUrl.match(/^data:image\/png;base64,(.+)$/);
+    if (!m) return { success: false, error: 'ожидается PNG dataURL' };
+    if (!gamePath) return { success: false, error: 'Не указан путь к игре (gamePath)' };
+    const dir = path.join(gamePath, 'jarvis-art');
+    fs.mkdirSync(dir, { recursive: true });
+    const safe = fileName.replace(/[^a-zA-Z0-9\u0430-\u044f\u0451\u0410-\u042f\u0401_\-. ]/g, '_').slice(0, 80);
+    const outPath = path.join(dir, safe.endsWith('.png') ? safe : `${safe}.png`);
+    fs.writeFileSync(outPath, Buffer.from(m[1], 'base64'));
+    return { success: true, path: outPath };
+  } catch (e) {
+    return { success: false, error: e.message };
+  }
+});
+
 ipcMain.handle('get-hardware-info', () => ({ cpu: getCpuInfo(), ram: getRamInfo(), disk: getDiskInfo(), gpu: 'Auto-detected GPU' }));
 
 function getOfflineUUID(username) {
@@ -77,39 +417,49 @@ function getOfflineUUID(username) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-function downloadFile(url, dest) {
+function downloadFileOnce(url, dest) {
   return new Promise((resolve, reject) => {
     const file = fs.createWriteStream(dest);
-    https.get(url, (response) => {
-      // Обработка редиректов
-      if (response.statusCode === 301 || response.statusCode === 302 || response.statusCode === 307) {
-        https.get(response.headers.location, (res) => { res.pipe(file); });
-      } else {
+    const follow = (u, redirects) => {
+      if (redirects > 5) { file.destroy(); fs.unlink(dest, () => {}); return reject(new Error('слишком много редиректов')); }
+      const req = https.get(u, (response) => {
+        if (response.statusCode === 301 || response.statusCode === 302 || response.statusCode === 307 || response.statusCode === 308) {
+          response.resume();
+          return follow(response.headers.location, redirects + 1);
+        }
+        if (response.statusCode !== 200) {
+          response.resume();
+          file.destroy(); fs.unlink(dest, () => {});
+          return reject(new Error('HTTP ' + response.statusCode));
+        }
         response.pipe(file);
-      }
-      file.on('finish', () => { file.close(); resolve(); });
-    }).on('error', (err) => { fs.unlink(dest, () => {}); reject(err); });
+      });
+      // Обрыв «до/во время» TLS или долгая тишина — раньше падали с "socket disconnected before secure TLS connection was established".
+      req.setTimeout(30000, () => req.destroy(new Error('таймаут скачивания (30с)')));
+      req.on('error', (err) => { file.destroy(); fs.unlink(dest, () => {}); reject(err); });
+    };
+    follow(url, 0);
+    file.on('finish', () => { file.close(); resolve(); });
+    file.on('error', (err) => { fs.unlink(dest, () => {}); reject(err); });
   });
 }
 
-async function ensureAuthlibInjector() {
-  const resourcesDir = path.join(__dirname, 'resources');
-  if (!fs.existsSync(resourcesDir)) fs.mkdirSync(resourcesDir, { recursive: true });
-  
-  const authlibPath = path.join(resourcesDir, 'authlib-injector-1.2.8.jar');
-  if (fs.existsSync(authlibPath)) return authlibPath;
-
-  console.log('[BACKEND] Скачиваем authlib-injector 1.2.8...');
-  const downloadUrl = 'https://github.com/yushijinhun/authlib-injector/releases/download/v1.2.8/authlib-injector-1.2.8.jar';
-  
-  try {
-    await downloadFile(downloadUrl, authlibPath);
-    console.log('[BACKEND] ✅ authlib-injector успешно скачан.');
-    return authlibPath;
-  } catch (e) {
-    console.error('[BACKEND] ❌ Ошибка скачивания authlib-injector:', e.message);
-    return null;
+// Три попытки с паузой: один сетевой обрыв (TLS reset и т.п.) больше не срывает установку модпака.
+async function downloadFile(url, dest, attempts = 3) {
+  let lastErr;
+  for (let i = 1; i <= attempts; i++) {
+    try {
+      await downloadFileOnce(url, dest);
+      return;
+    } catch (e) {
+      lastErr = e;
+      if (i < attempts) {
+        console.warn(`[BACKEND] ⚠️  Скачивание не удалось (${e.message}), попытка ${i + 1}/${attempts}...`);
+        await new Promise(r => setTimeout(r, 1000 * i));
+      }
+    }
   }
+  throw lastErr;
 }
 
 function copyFolderSync(from, to) {
@@ -188,6 +538,227 @@ ipcMain.handle('scan-installed-versions', async (event, { gamePath }) => {
   return result;
 });
 
+// ── ☕ JAVA: авто-установка рантаймов из интернета (Lunar-style) ──
+// javaFlavor: 'graalvm' — «игровая» GraalVM CE (быстрее прогрев JIT, меньше микрофризов),
+//             'temurin' — обычная OpenJDK, 'system' — системный javaw.
+// Ручной путь javaPath из настроек всегда в приоритете. Правила версий:
+// MC 1.20.5+ → Java 21; 1.18–1.20.4 → 17; 1.17.x → 16; 1.16.5 и старше → 8.
+function requiredJavaMajorFor(mcVersion) {
+  const m = /^1\.(\d+)(?:\.(\d+))?/.exec(String(mcVersion || ''));
+  if (!m) return 8;
+  const minor = parseInt(m[1], 10);
+  const patch = m[2] ? parseInt(m[2], 10) : 0;
+  if (minor > 20 || (minor === 20 && patch >= 5)) return 21;
+  if (minor >= 18) return 17;
+  if (minor === 17) return 16;
+  return 8;
+}
+
+function findJavaExe(runtimeDir) {
+  const bin = path.join(runtimeDir, 'bin');
+  const names = process.platform === 'win32' ? ['javaw.exe', 'java.exe'] : ['java'];
+  for (const f of names) {
+    const p2 = path.join(bin, f);
+    if (fs.existsSync(p2)) return p2;
+  }
+  return null;
+}
+
+// Поиск javaw внутри распакованного рантайма (zip может содержать вложенную папку jdk-...)
+function findJavaExeDeep(root, depth = 0) {
+  const direct = findJavaExe(root);
+  if (direct) return direct;
+  if (depth > 3) return null;
+  let entries = [];
+  try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch (_) { return null; }
+  for (const e of entries) {
+    if (e.isDirectory()) {
+      const found = findJavaExeDeep(path.join(root, e.name), depth + 1);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+function downloadTo(url, dest, redirects = 0, onProgress = null, resumeFrom = 0) {
+  return new Promise((resolve, reject) => {
+    if (redirects > 5) return reject(new Error('слишком много редиректов'));
+    // Докачка: если файл уже частично скачан — просим сервер продолжить с этого места (Range).
+    const headers = resumeFrom > 0 ? { Range: 'bytes=' + resumeFrom + '-' } : {};
+    const req = https.get(url, { headers }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        res.resume();
+        // ВАЖНО: результат рекурсии нужно НАВЕСИТЬ на внешний промис (then(resolve, reject)).
+        // Раньше `return downloadTo(...)` внутри колбэка терялся: внешний промис висел вечно,
+        // а внутренний при ошибке становился необработанным (HTTP 416 «в никуда»).
+        downloadTo(res.headers.location, dest, redirects + 1, onProgress, resumeFrom).then(resolve, reject);
+        return;
+      }
+      if (res.statusCode !== 200 && res.statusCode !== 206) { res.resume(); return reject(new Error('HTTP ' + res.statusCode)); }
+      // 206 = сервер поддержал докачку; 200 = не поддержал — начинаем с нуля.
+      let already = resumeFrom;
+      if (res.statusCode === 206) {
+        const m = /^bytes (\d+)-/.exec(res.headers['content-range'] || '');
+        if (m) already = parseInt(m[1], 10);
+      } else {
+        already = 0;
+        try { fs.truncateSync(dest, 0); } catch (_) {}
+      }
+      const total = already + parseInt(res.headers['content-length'] || '0', 10);
+      let got = already;
+      // Если 45 секунд не приходит ни байта — считаем загрузку зависшей и рвём её (снаружи будет докачка с этого места).
+      req.setTimeout(45000, () => req.destroy(new Error('нет данных 45 секунд — соединение зависло')));
+      const out = fs.createWriteStream(dest, { flags: res.statusCode === 206 ? 'a' : 'w' });
+      res.on('data', (c) => { got += c.length; if (onProgress) { try { onProgress(got, total); } catch (_) {} } });
+      res.pipe(out);
+      out.on('finish', () => out.close(() => resolve(dest)));
+      out.on('error', reject);
+    });
+    req.on('error', reject);
+  });
+}
+
+function httpsGetText(url) {
+  return new Promise((resolve, reject) => {
+    const follow = (u, n) => {
+      if (n > 5) return reject(new Error('слишком много редиректов'));
+      https.get(u, { headers: { 'User-Agent': 'VerteX-Launcher' } }, (res) => {
+        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+          res.resume();
+          return follow(res.headers.location, n + 1);
+        }
+        let b = '';
+        res.on('data', (c) => b += c);
+        res.on('end', () => res.statusCode === 200 ? resolve(b) : reject(new Error('HTTP ' + res.statusCode)));
+      }).on('error', reject);
+    };
+    follow(url, 0);
+  });
+}
+
+// Скачивание zip-рантайма, распаковка (tar из Win10, fallback adm-zip) и поиск javaw.
+async function installRuntime(zipUrl, runtimeDir, label) {
+  fs.mkdirSync(path.dirname(runtimeDir), { recursive: true });
+  const zipPath = runtimeDir + '.zip';
+  console.log(`[BACKEND] ⬇️  Скачиваю ${label}...`);
+  console.log('[BACKEND] ⬇️  Прогресс будет появляться ниже — просто подожди, файл большой.');
+  // Живой прогресс: раз в ~3 секунды пишем, сколько уже скачано. Это НЕ зависание — файл большой (~330 МБ у GraalVM).
+  let lastLogAt = 0;
+  const progressLogger = (got, total) => {
+    const now = Date.now();
+    if (now - lastLogAt < 3000) return;
+    lastLogAt = now;
+    const mb = (got / 1048576).toFixed(1);
+    if (total > 0) console.log(`[BACKEND] ⬇️  Java: ${mb} / ${(total / 1048576).toFixed(0)} МБ (${Math.round((got / total) * 100)}%)...`);
+    else console.log(`[BACKEND] ⬇️  Java: ${mb} МБ...`);
+  };
+  // До 5 попыток: обрыв/зависание — НЕ стираем скачанное, а докачиваем с места обрыва (Range).
+  let ok = false, lastErr = null;
+  for (let attempt = 1; attempt <= 5 && !ok; attempt++) {
+    let resumeFrom = 0;
+    try { resumeFrom = fs.existsSync(zipPath) ? fs.statSync(zipPath).size : 0; } catch (_) { resumeFrom = 0; }
+    if (attempt > 1) {
+      if (resumeFrom > 0) console.log(`[BACKEND] 🔁 Докачиваю с ${Math.floor(resumeFrom / 1048576)} МБ (попытка ${attempt}/5)...`);
+      else console.log(`[BACKEND] 🔁 Повторная попытка ${attempt}/5...`);
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+    try { await downloadTo(zipUrl, zipPath, 0, progressLogger, resumeFrom); ok = true; }
+    catch (e) {
+      const msg = (e && e.message) || '';
+      const curSize = fs.existsSync(zipPath) ? fs.statSync(zipPath).size : 0;
+      if (msg.includes('416') && curSize > 1048576) {
+        // 416 Range Not Satisfiable = файл уже скачан целиком ранее (например, прошлый запуск оборвался после загрузки).
+        console.log(`[BACKEND] ℹ️  Java: файл уже скачан полностью ранее (${Math.floor(curSize / 1048576)} МБ) — использую его.`);
+        ok = true;
+        break;
+      }
+      lastErr = e;
+      console.warn(`[BACKEND] ⚠️  Скачивание прервалось: ${msg}`);
+      // Недокачанный файл оставляем — следующая попытка продолжит с него (Range).
+    }
+  }
+  if (!ok) {
+    try { fs.unlinkSync(zipPath); } catch (_) {}
+    throw new Error(`скачивание не удалось: ${lastErr ? lastErr.message : 'причина неизвестна'}`);
+  }
+  const sizeMb = (fs.statSync(zipPath).size / (1024 * 1024)).toFixed(1);
+  console.log(`[BACKEND] ✅ Скачано (${sizeMb} МБ), распаковываю...`);
+  fs.mkdirSync(runtimeDir, { recursive: true });
+  try {
+    execSync(`tar -xf "${zipPath}" -C "${runtimeDir}"`, { stdio: 'ignore' });
+  } catch (_) {
+    new AdmZip(zipPath).extractAllTo(runtimeDir, true);
+  }
+  try { fs.unlinkSync(zipPath); } catch (_) {}
+  const javaExe = findJavaExeDeep(runtimeDir);
+  if (!javaExe) throw new Error('javaw не найден после распаковки');
+  console.log(`[BACKEND] ✅ ${label} готова: ${javaExe}`);
+  return javaExe;
+}
+
+// «Игровая» GraalVM CE: ищем релиз, у которого есть сборка под нужную мажорную версию (windows-x64).
+async function graalVmDownloadUrl(major) {
+  const data = JSON.parse(await httpsGetText('https://api.github.com/repos/graalvm/graalvm-ce-builds/releases?per_page=40'));
+  for (const rel of Array.isArray(data) ? data : []) {
+    const asset = (rel.assets || []).find(a => a.name
+      && a.name.startsWith('graalvm-community-jdk-' + major + '.')
+      && a.name.endsWith('_windows-x64_bin.zip')
+      && a.browser_download_url);
+    if (asset) return { url: asset.browser_download_url, name: asset.name };
+  }
+  return null;
+}
+
+/**
+ * Путь к javaw/java: 1) ручной путь; 2) flavor system → системный javaw;
+ * 3) GraalVM CE нужной версии (кэш <gameDir>/runtimes/graalvm-<major>);
+ * 4) обычная Temurin (кэш <gameDir>/runtimes/temurin-<major>); 5) системный javaw.
+ */
+async function ensureJavaRuntime(mcVersion, manualPath, gameDirectory, flavor) {
+  if (manualPath && manualPath.trim() !== '') {
+    console.log('[BACKEND] ☕ Java: использую ручной путь из настроек.');
+    return manualPath.trim();
+  }
+  if (flavor === 'system') {
+    console.log('[BACKEND] ☕ Java: использую системный javaw.');
+    return 'javaw';
+  }
+  const major = requiredJavaMajorFor(mcVersion);
+  const runtimesRoot = path.join(gameDirectory, 'runtimes');
+  // GraalVM CE существует только для Java 17+; для 8/16 сразу обычная Temurin.
+  if (flavor !== 'temurin' && major >= 17) {
+    const dir = path.join(runtimesRoot, 'graalvm-' + major);
+    const cached = fs.existsSync(dir) ? findJavaExeDeep(dir) : null;
+    if (cached) {
+      console.log(`[BACKEND] 🎮 Java: для ${mcVersion} нужна Java ${major} — использую игровую GraalVM: ${cached}`);
+      return cached;
+    }
+    try {
+      const found = await graalVmDownloadUrl(major);
+      if (found) return await installRuntime(found.url, dir, `игровую Java GraalVM ${major} (${found.name})`);
+      console.warn(`[BACKEND] ⚠️  GraalVM ${major} не нашлась на GitHub — беру обычную Temurin.`);
+    } catch (e) {
+      console.warn(`[BACKEND] ⚠️  GraalVM ${major} не удалась (${e.message}) — беру обычную Temurin.`);
+    }
+  }
+  const dir = path.join(runtimesRoot, 'temurin-' + major);
+  const cached = fs.existsSync(dir) ? findJavaExeDeep(dir) : null;
+  if (cached) {
+    console.log(`[BACKEND] ☕ Java: для ${mcVersion} нужна Java ${major} — использую свой рантайм ${cached}`);
+    return cached;
+  }
+  try {
+    const apiUrl = `https://api.adoptium.net/v3/assets/latest/${major}/hotspot?architecture=x64&image_type=jdk&os=windows&vendor=eclipse`;
+    const assets = JSON.parse(await httpsGetText(apiUrl));
+    const asset = Array.isArray(assets) ? assets.find(a => a?.binary?.package?.link) : null;
+    if (!asset) throw new Error('Adoptium не отдал ссылку на JDK ' + major);
+    return await installRuntime(asset.binary.package.link, dir, `Java ${major} (${asset.binary.package.name})`);
+  } catch (e) {
+    console.error(`[BACKEND] ⚠️  Авто-Java ${major} не удалась (${e.message}) — запускаю системным javaw.`);
+    return 'javaw';
+  }
+}
+
 ipcMain.handle('launch-minecraft', async (event, args) => {
   if (gameProcess) return { success: false, error: 'Игра уже запущена!' };
 
@@ -197,7 +768,7 @@ ipcMain.handle('launch-minecraft', async (event, args) => {
   let launchDir = gameDirectory;
   if (importedPackName) launchDir = path.join(gameDirectory, 'versions', importedPackName);
 
-  const targetJavaPath = javaPath && javaPath.trim() !== '' ? javaPath : 'javaw';
+  const targetJavaPath = await ensureJavaRuntime(version, javaPath, gameDirectory, args.javaFlavor);
   const javaExec = process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, 'bin', 'java.exe') : 'java';
 
   let loaderModule = vanilla;
@@ -209,7 +780,6 @@ ipcMain.handle('launch-minecraft', async (event, args) => {
   try {
     console.log(`\n[BACKEND] Подготовка загрузчика: ${loader} для версии ${version} в ${gameDirectory}...`);
 
-    const authlibPath = await ensureAuthlibInjector();
 
     const configFromTomate = await loaderModule.getMCLCLaunchConfig({ gameVersion: version, rootPath: gameDirectory });
     let finalVersion = configFromTomate.version;
@@ -278,44 +848,101 @@ ipcMain.handle('launch-minecraft', async (event, args) => {
 
     const guestUUID = getOfflineUUID(username);
 
-    // ⬇️ НОВЫЙ БЛОК: ЗАПРОС JSON С СЕРВЕРА И СКАЧИВАНИЕ КАРТИНКИ ⬇️
+    // Скин: локальный (Supabase, user skins / deep-link) через args.skinUrl.
+    // Vercel-skin-server удален: отдавал фейковые текстуры ("texture/...").
     const tempSkinPath = path.join(app.getPath('temp'), `${username}_skin.png`);
-    try {
-        const skinApiUrl = `https://express-js-on-vercel-main.layero.app/api/skin/${username}`; // Твой API
-        
-        console.log(`[BACKEND] Запрос данных скина для ${username}...`);
-        
-        // Делаем запрос к твоему серверу
-        const apiResponse = await fetch(skinApiUrl);
-        if (!apiResponse.ok) throw new Error(`Сервер вернул статус ${apiResponse.status}`);
-        
-        const skinData = await apiResponse.json();
-        
-        // ⚠️ ВАЖНО: Здесь нужно заменить 'skinUrl' на то поле, которое возвращает твой сервер!
-        // Например, если сервер отдает { "url": "..." }, то напиши skinData.url
-        const actualSkinUrl = skinData.skinUrl || skinData.url || skinData.skin; 
-
-        if (actualSkinUrl) {
-            console.log(`[BACKEND] Скачивание картинки скина с ${actualSkinUrl}...`);
-            await downloadFile(actualSkinUrl, tempSkinPath);
-            
-            let packFormat = 15;
-            if (version.startsWith('1.21')) packFormat = 34;
-            else if (version.startsWith('1.20.2') || version.startsWith('1.20.3') || version.startsWith('1.20.4')) packFormat = 18;
-            
-            applyWideSkin(gameDirectory, tempSkinPath, packFormat);
-            console.log(`[BACKEND] ✅ Ресурспак со скином сгенерирован.`);
-        } else {
-            console.warn(`[BACKEND] ⚠️ В JSON не найдено поле со ссылкой на скин:`, skinData);
+    const skinUrlArg = args.skinUrl;
+    if (skinUrlArg) {
+        try {
+            console.log(`[BACKEND] Применение скина из ${skinUrlArg}...`);
+            await downloadFile(skinUrlArg, tempSkinPath);
+            applyWideSkin(gameDirectory, tempSkinPath, packFormatFor(version));
+            console.log('[BACKEND] ✅ Ресурсупаковка со скином сгенерирована и включена.');
+        } catch (skinError) {
+            console.error('[BACKEND] ❌ Не удалось применить скин:', skinError.message);
         }
-    } catch (skinError) {
-        console.error(`[BACKEND] ❌ Не удалось получить скин (возможно, его нет в базе):`, skinError.message);
+
+        // VertexSkinBridge: клиентский мод перебивает серверные текстуры профиля (SkinsRestorer и
+        // т.п.) на fabric-запусках — мод возвращает стандартный скин, который ресурспак выше уже
+        // перерисовал нашим PNG. Ставим jar в mods/ один раз, скин обновляем при каждом запуске.
+        try {
+            const modJar = path.join(__dirname, 'resources', 'mods', 'vertexskinbridge-1.0.8.jar');
+            if (String(loader).toLowerCase() === 'fabric' && fs.existsSync(modJar)) {
+                const modsDir = path.join(gameDirectory, 'mods');
+                if (!fs.existsSync(modsDir)) fs.mkdirSync(modsDir, { recursive: true });
+                const modDst = path.join(modsDir, 'vertexskinbridge-1.0.8.jar');
+                // Всегда перезаписываем: обновлённый jar из репо должен попадать в игру.
+                fs.copyFileSync(modJar, modDst);
+                console.log('[BACKEND] ✅ VertexSkinBridge установлен в mods/');
+                // Удаляем старые версии мода (иначе Fabric загрузит обе и крашнется).
+                for (const f of fs.readdirSync(modsDir)) {
+                    if (/^vertexskinbridge-\d/.test(f) && f !== 'vertexskinbridge-1.0.8.jar') {
+                        try { fs.unlinkSync(path.join(modsDir, f)); console.log('[BACKEND] 🧹 Удалён старый мод:', f); } catch (e) {}
+                    }
+                }
+                const vsDir = path.join(gameDirectory, 'vertex-skin');
+                if (!fs.existsSync(vsDir)) fs.mkdirSync(vsDir, { recursive: true });
+                fs.copyFileSync(tempSkinPath, path.join(vsDir, 'local.png'));
+                console.log('[BACKEND] ✅ vertex-skin/local.png обновлён для VertexSkinBridge.');
+                // Конфиг инектора: мод по нему ходит на наш сервер скинов за всеми скинами.
+                fs.writeFileSync(path.join(vsDir, 'config.json'), JSON.stringify({ skinServer: SKIN_SERVER_URL }, null, 2));
+            }
+        } catch (bridgeErr) {
+            console.error('[BACKEND] VertexSkinBridge:', bridgeErr.message);
+        }
+
     }
     // ⬆️ КОНЕЦ НОВОГО БЛОКА ⬆️
 
-    let skinArgs = [];
-    if (authlibPath) {
-      skinArgs.push(`-javaagent:${authlibPath}=https://express-js-on-vercel-main.layero.app`);
+    // VertexCore: скрытые лунар-фичи (RShift-меню, HUD-оверлеи). НЕ в mods/ —
+    // кладём в скрытую папку .vertexcore и грузим через -Dfabric.addMods.
+    let vcoreArg = null;
+    try {
+        if (String(loader).toLowerCase() === 'fabric') {
+            const vcJar = path.join(__dirname, 'resources', 'vcore', 'vertexcore-1.0.7.jar');
+            if (fs.existsSync(vcJar)) {
+                const vcDir = path.join(gameDirectory, '.vertexcore');
+                if (!fs.existsSync(vcDir)) fs.mkdirSync(vcDir, { recursive: true });
+                const vcDst = path.join(vcDir, 'vertexcore-1.0.7.jar');
+                fs.copyFileSync(vcJar, vcDst);
+                for (const f of fs.readdirSync(vcDir)) {
+                    if (/^vertexcore-\d/.test(f) && f !== 'vertexcore-1.0.7.jar') {
+                        try { fs.unlinkSync(path.join(vcDir, f)); } catch (e) {}
+                    }
+                }
+                vcoreArg = '-Dfabric.addMods=' + vcDst;
+                console.log('[BACKEND] ✅ VertexCore (скрытый клиентский мод) подключён.');
+            }
+        }
+    } catch (vcErr) {
+        console.error('[BACKEND] VertexCore:', vcErr.message);
+    }
+
+    // VertexJarvis: мод-компаньон (шар-ассистент, озвучка, команды). Тоже вне mods/.
+    try {
+        if (String(loader).toLowerCase() === 'fabric') {
+            const jvJar = path.join(__dirname, 'resources', 'jarvis', 'vertexjarvis-0.3.0.jar');
+            if (fs.existsSync(jvJar)) {
+                const jvDir = path.join(gameDirectory, '.vertexjarvis');
+                if (!fs.existsSync(jvDir)) fs.mkdirSync(jvDir, { recursive: true });
+                const jvDst = path.join(jvDir, 'vertexjarvis-0.3.0.jar');
+                fs.copyFileSync(jvJar, jvDst);
+                for (const f of fs.readdirSync(jvDir)) {
+                    if (/^vertexjarvis-\d/.test(f) && f !== 'vertexjarvis-0.3.0.jar') {
+                        try { fs.unlinkSync(path.join(jvDir, f)); } catch (e) {}
+                    }
+                }
+                // fabric.addMods принимает список путей через разделитель платформы
+                if (vcoreArg) {
+                    vcoreArg = vcoreArg + path.delimiter + jvDst;
+                    console.log('[BACKEND] ✅ VertexJarvis добавлен к -Dfabric.addMods.');
+                } else {
+                    vcoreArg = '-Dfabric.addMods=' + jvDst;
+                }
+            }
+        }
+    } catch (jvErr) {
+        console.error('[BACKEND] VertexJarvis:', jvErr.message);
     }
 
     const launchConfig = {
@@ -331,7 +958,7 @@ ipcMain.handle('launch-minecraft', async (event, args) => {
         ...(javaArgs ? javaArgs.split(' ').filter(Boolean) : []),
         ...(importedPackName ? ['--gameDir', launchDir] : []),
         ...(args._customJvmArgs || []),
-        ...skinArgs
+        ...(vcoreArg ? [vcoreArg] : []),
       ],
     };
 
@@ -360,8 +987,20 @@ ipcMain.handle('install-loader', async (event, args) => {
   else if (loader === 'forge') loaderModule = forge;
   else if (loader === 'neoforge') loaderModule = neoforge;
   try {
-    await loaderModule.getMCLCLaunchConfig({ gameVersion: version, rootPath: gameDirectory });
-    return { success: true };
+    // 3 попытки: здесь MCLC сам качает загрузчик с серверов Fabric/Forge — сетевой обрыв даёт
+    // «Client network socket disconnected before secure TLS connection was established». Повтор лечит.
+    let lastErr;
+    for (let i = 1; i <= 3; i++) {
+      try {
+        await loaderModule.getMCLCLaunchConfig({ gameVersion: version, rootPath: gameDirectory });
+        return { success: true };
+      } catch (err) {
+        lastErr = err;
+        console.warn(`[BACKEND] ⚠️  Установка загрузчика не удалась (попытка ${i}/3): ${err.message}`);
+        if (i < 3) await new Promise((r) => setTimeout(r, 1500 * i));
+      }
+    }
+    return { success: false, error: `не удалось скачать загрузчик после 3 попыток: ${lastErr ? lastErr.message : 'причина неизвестна'}` };
   } catch (err) { return { success: false, error: err.message }; }
 });
 
@@ -375,7 +1014,19 @@ ipcMain.handle('install-custom-modpack', async (event, { mods, mcVersion, loader
     else if (loader === 'quilt') loaderModule = quilt;
     else if (loader === 'forge') loaderModule = forge;
     else if (loader === 'neoforge') loaderModule = neoforge;
-    await loaderModule.getMCLCLaunchConfig({ gameVersion: mcVersion, rootPath: gameDirectory });
+    let lastLoaderErr;
+    for (let i = 1; i <= 3; i++) {
+      try {
+        await loaderModule.getMCLCLaunchConfig({ gameVersion: mcVersion, rootPath: gameDirectory });
+        lastLoaderErr = null;
+        break;
+      } catch (err) {
+        lastLoaderErr = err;
+        console.warn(`[BACKEND] ⚠️  Установка загрузчика не удалась (попытка ${i}/3): ${err.message}`);
+        if (i < 3) await new Promise((r) => setTimeout(r, 1500 * i));
+      }
+    }
+    if (lastLoaderErr) throw lastLoaderErr;
     for (const mod of mods) {
       try {
         if (mod.download_url) {
@@ -399,12 +1050,12 @@ ipcMain.handle('install-custom-modpack', async (event, { mods, mcVersion, loader
   } catch (err) { return { success: false, error: err.message }; }
 });
 
-ipcMain.handle('apply-skin', async (event, { skinUrl, username, gamePath }) => {
+ipcMain.handle('apply-skin', async (event, { skinUrl, username, gamePath, mcVersion }) => {
   const gameDirectory = getGameDirectory(gamePath);
   const tempPath = path.join(app.getPath('temp'), `${username}_manual_skin.png`);
   try {
       await downloadFile(skinUrl, tempPath);
-      applyWideSkin(gameDirectory, tempPath, 15);
+      applyWideSkin(gameDirectory, tempPath, packFormatFor(mcVersion));
       return { success: true };
   } catch (e) {
       return { success: false, error: e.message };
@@ -534,14 +1185,19 @@ ipcMain.handle('install-modpack', async (event, { url, gamePath }) => {
 });
 
 ipcMain.handle('fetch-mojang-versions', async () => {
-  try {
-    const response = await fetch('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json');
-    if (!response.ok) throw new Error(`Mojang API error: ${response.status}`);
-    return (await response.json()).versions;
-  } catch (error) {
-    console.log('[BACKEND] Не удалось обновить список версий Mojang.');
-    return [];
+  // 3 попытки: сеть бывает дёрганой, а список версий нужен для установки игры.
+  for (let i = 1; i <= 3; i++) {
+    try {
+      const response = await fetch('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json');
+      if (!response.ok) throw new Error(`Mojang API error: ${response.status}`);
+      return (await response.json()).versions;
+    } catch (error) {
+      console.warn(`[BACKEND] Не удалось обновить список версий Mojang (попытка ${i}/3): ${error.message}`);
+      if (i < 3) await new Promise((r) => setTimeout(r, 1000 * i));
+    }
   }
+  console.log('[BACKEND] Список версий Mojang недоступен — работаю с уже установленными версиями.');
+  return [];
 });
 
 ipcMain.handle('fetch-modrinth', async (event, { endpoint, query }) => {
@@ -551,6 +1207,31 @@ ipcMain.handle('fetch-modrinth', async (event, { endpoint, query }) => {
     if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
     return await response.json();
   } catch (error) { throw error; }
+});
+
+function getVcoreConfigPath(gamePath) {
+  return path.join(getGameDirectory(gamePath), 'vertex-core.json');
+}
+
+ipcMain.handle('read-vcore-config', async (event, { gamePath }) => {
+  try {
+    const configPath = getVcoreConfigPath(gamePath);
+    if (!fs.existsSync(configPath)) return { success: true, content: null, path: configPath };
+    return { success: true, content: fs.readFileSync(configPath, 'utf-8'), path: configPath };
+  } catch (e) {
+    return { success: false, error: String((e && e.message) || e) };
+  }
+});
+
+ipcMain.handle('write-vcore-config', async (event, { gamePath, content }) => {
+  try {
+    JSON.parse(content); // отказываемся писать битый JSON
+    const configPath = getVcoreConfigPath(gamePath);
+    fs.writeFileSync(configPath, content, 'utf-8');
+    return { success: true, path: configPath };
+  } catch (e) {
+    return { success: false, error: String((e && e.message) || e) };
+  }
 });
 
 ipcMain.handle('get-launcher-settings', () => readSettingsFile());
