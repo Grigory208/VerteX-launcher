@@ -921,14 +921,14 @@ ipcMain.handle('launch-minecraft', async (event, args) => {
     // VertexJarvis: мод-компаньон (шар-ассистент, озвучка, команды). Тоже вне mods/.
     try {
         if (String(loader).toLowerCase() === 'fabric') {
-            const jvJar = path.join(__dirname, 'resources', 'jarvis', 'vertexjarvis-0.2.1.jar');
+            const jvJar = path.join(__dirname, 'resources', 'jarvis', 'vertexjarvis-0.3.0.jar');
             if (fs.existsSync(jvJar)) {
                 const jvDir = path.join(gameDirectory, '.vertexjarvis');
                 if (!fs.existsSync(jvDir)) fs.mkdirSync(jvDir, { recursive: true });
-                const jvDst = path.join(jvDir, 'vertexjarvis-0.2.1.jar');
+                const jvDst = path.join(jvDir, 'vertexjarvis-0.3.0.jar');
                 fs.copyFileSync(jvJar, jvDst);
                 for (const f of fs.readdirSync(jvDir)) {
-                    if (/^vertexjarvis-\d/.test(f) && f !== 'vertexjarvis-0.2.1.jar') {
+                    if (/^vertexjarvis-\d/.test(f) && f !== 'vertexjarvis-0.3.0.jar') {
                         try { fs.unlinkSync(path.join(jvDir, f)); } catch (e) {}
                     }
                 }

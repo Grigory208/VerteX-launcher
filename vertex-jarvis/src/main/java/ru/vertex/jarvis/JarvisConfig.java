@@ -12,8 +12,9 @@ import java.nio.file.Path;
  * Конфиг Джарвиса: <gameDir>/vertex-jarvis.json.
  */
 public final class JarvisConfig {
-    public boolean enabled = true;  // шар на экране
+    public boolean enabled = true;  // мод Джарвиса активен
     public boolean voice = true;    // озвучка реплик (ванильный диктор)
+    public boolean showOrb = true;  // шар виден (Ctrl+J переключает)
 
     private transient Path path;
 
@@ -26,6 +27,7 @@ public final class JarvisConfig {
                 if (parsed != null) {
                     this.enabled = parsed.enabled;
                     this.voice = parsed.voice;
+                    this.showOrb = parsed.showOrb;
                 }
             }
         } catch (Throwable t) {

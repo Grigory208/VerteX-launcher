@@ -23,7 +23,12 @@ import java.util.List;
  * Управление (GLFW-опрос, версия-иммунно):
  *   J        — доклад (здоровье, голод, координаты, FPS);
  *   Shift+J  — переключение выживание ↔ креатив (sendChatCommand method_45730 — идентичен);
+ *   Ctrl+J   — показать/скрыть шар (голос остаётся);
+ *   бой (hurtTime > 0) — шар прячется на 3.5 с, чтобы не мешать в PvP;
  *   TNT рядом — голосовое предупреждение.
+ *
+ * Позиция: у ЛЕВОГО ПЛЕЧА игрока (yaw-относительно) — не пересекает прицел;
+ * детализация — дуговой реактор: вращающиеся катушки, кольца, диск, белое ядро.
  */
 public final class JarvisHud {
     private JarvisHud() {}
@@ -43,6 +48,8 @@ public final class JarvisHud {
     private static boolean greeted = false;
     private static long lastLogic = 0, lastSay = 0, lastTntCheck = 0;
     private static boolean tntNear = false;
+    /** До какого времени прятать шар (бой: hurtTime > 0 → +3.5 с), чтобы не мешал в PvP. */
+    private static long combatUntil = 0;
 
     public static void onHud(DrawContext ctx, MinecraftClient mc) {
         if (!JarvisMod.CONFIG.enabled || mc.player == null) return;
@@ -50,6 +57,7 @@ public final class JarvisHud {
             window = mc.getWindow().getHandle();
             long now = System.currentTimeMillis();
             t = now;
+            if (mc.player.hurtTime > 0) combatUntil = now + 3500; // получил урон — шар прячется на 3.5 с
             updateMouse(mc);
             handleKeys(mc);
             logic(mc, now);
@@ -98,12 +106,29 @@ public final class JarvisHud {
     private static void handleKeys(MinecraftClient mc) {
         boolean j = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_J) == GLFW.GLFW_PRESS;
         if (j && !prevJ) {
-            boolean shift = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_LEFT_SHIFT) == GLFW.GLFW_PRESS
-                    || GLFW.glfwGetKey(window, GLFW.GLFW_KEY_RIGHT_SHIFT) == GLFW.GLFW_PRESS;
-            if (shift) switchGameMode(mc);
-            else report(mc);
+            boolean ctrl = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_LEFT_CONTROL) == GLFW.GLFW_PRESS
+                    || GLFW.glfwGetKey(window, GLFW.GLFW_KEY_RIGHT_CONTROL) == GLFW.GLFW_PRESS;
+            if (ctrl) toggleOrb(mc);
+            else {
+                boolean shift = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_LEFT_SHIFT) == GLFW.GLFW_PRESS
+                        || GLFW.glfwGetKey(window, GLFW.GLFW_KEY_RIGHT_SHIFT) == GLFW.GLFW_PRESS;
+                if (shift) switchGameMode(mc);
+                else report(mc);
+            }
         }
         prevJ = j;
+    }
+
+    /** Ctrl+J — показать/скрыть шар (настройка сохраняется; голос и команды работают всегда). */
+    private static void toggleOrb(MinecraftClient mc) {
+        try {
+            if (System.currentTimeMillis() - lastSay < 1000) return;
+            JarvisConfig cfg = JarvisMod.CONFIG;
+            cfg.showOrb = !cfg.showOrb;
+            cfg.save();
+            speak(mc, cfg.showOrb ? "Шар возвращается, сэр." : "Скрываю шар, сэр. Я на связи.");
+        } catch (Throwable ignored) {
+        }
     }
 
     /** Доклад: здоровье, голод, координаты, FPS. */
@@ -199,15 +224,8 @@ public final class JarvisHud {
         final int sw = mc.getWindow().getScaledWidth();
         final int sh = mc.getWindow().getScaledHeight();
 
-        // --- цель шара в мире: орбита вокруг игрока ---
-        double ang = (t % 7000) / 7000.0 * Math.PI * 2.0;
-        double tx = mc.player.getX() + Math.cos(ang) * 2.2;
-        double ty = mc.player.getY() + 1.55 + Math.sin(ang * 2.0) * 0.35;
-        double tz = mc.player.getZ() + Math.sin(ang) * 2.2;
-        if (Double.isNaN(orbWX)) { orbWX = tx; orbWY = ty; orbWZ = tz; }
-        orbWX += (tx - orbWX) * 0.15;
-        orbWY += (ty - orbWY) * 0.15;
-        orbWZ += (tz - orbWZ) * 0.15;
+        // Ctrl+J или бой — шар не рисуем (голос и команды Джарвиса работают всегда)
+        if (!JarvisMod.CONFIG.showOrb || t < combatUntil) return;
 
         // --- камера: глаза игрока + yaw/pitch ---
         double ex = mc.player.getEyePos().x;
@@ -215,6 +233,16 @@ public final class JarvisHud {
         double ez = mc.player.getEyePos().z;
         double yawR = Math.toRadians(mc.player.getYaw());
         double pitchR = Math.toRadians(mc.player.getPitch());
+
+        // --- цель шара в мире: у ЛЕВОГО ПЛЕЧА игрока (yaw-относительно) — не лезет в прицел в PvP;
+        // при повороте камере шар плавно «догоняет» (lerp 0.08), при беге отстаёт — живой компаньон
+        double tx = mc.player.getX() + Math.cos(yawR) * 2.6 + Math.sin(yawR) * 1.4; // влево + чуть назад
+        double ty = mc.player.getY() + 1.6 + Math.sin(t / 450.0) * 0.12;           // лёгкий боб
+        double tz = mc.player.getZ() + Math.sin(yawR) * 2.6 - Math.cos(yawR) * 1.4;
+        if (Double.isNaN(orbWX)) { orbWX = tx; orbWY = ty; orbWZ = tz; }
+        orbWX += (tx - orbWX) * 0.08;
+        orbWY += (ty - orbWY) * 0.08;
+        orbWZ += (tz - orbWZ) * 0.08;
         double sY = Math.sin(yawR), cY = Math.cos(yawR);
         double sP = Math.sin(pitchR), cP = Math.cos(pitchR);
         // forward / right / up камеры
@@ -238,7 +266,7 @@ public final class JarvisHud {
         int r = clampPx(0.5 * ORB_DIAM * focal / zv, 2, 24);     // перспективный радиус
 
         // --- спутники в 3D: рисуем задние ДО шара ---
-        double sa = ang * 2.4;
+        double sa = (t % 5200) / 5200.0 * Math.PI * 2.0;
         long backMask = 0;
         double[] satX = new double[2], satY = new double[2], satZ = new double[2];
         int[] satPx = new int[2], satPy = new int[2], satSz = new int[2];
@@ -265,17 +293,23 @@ public final class JarvisHud {
         // --- проверка стен: луч глаза → шар ---
         if (occluded(mc, ex, ey, ez, orbWX, orbWY, orbWZ)) return;
 
-        // --- объёмная сфера: база → свет → блик ---
+        // --- ДУГОВОЙ РЕАКТОР (как в фильме): ореол → корпус → катушки → диск → ядро ---
         int cx = (int) Math.round(sx), cy = (int) Math.round(sy);
-        ring(ctx, cx, cy, r + 4, 0x2000D4FF);                    // внешнее свечение
-        ring(ctx, cx, cy, r + 1, 0x5500E5FF);                    // кромка
-        fillCircle(ctx, cx, cy, r, 0xFF00A8CC);                  // тёмная база
-        int q = Math.max(2, (int) (r * 0.66));                   // светлая полусфера
-        fillCircle(ctx, cx - r / 5, cy - r / 5, q, 0xFF00D4FF);
-        int h = Math.max(1, (int) (r * 0.30));                   // сердцевина
-        fillCircle(ctx, cx - r / 3, cy - r / 3, h, 0xFF8CF5FF);
+        fillCircle(ctx, cx, cy, r + 4, 0x1E00D4FF);              // мягкий ореол
+        ring(ctx, cx, cy, r + 1, 0x7A00E5FF);                    // корпус
+        fillCircle(ctx, cx, cy, r, 0x5C00202E);                  // тёмное нутро
+        double base = (t % 6000) / 6000.0 * Math.PI * 2.0;       // 3 вращающиеся катушки-дуги (70° каждая)
+        for (int k = 0; k < 3; k++) {
+            drawArc(ctx, cx, cy, Math.max(2, r - 2), base + k * 2.0944, 1.22, 8,
+                    k == 0 ? 0xCC00E5FF : 0x8C00CCE8);
+        }
+        ring(ctx, cx, cy, Math.max(1, (int) (r * 0.55)), 0x8C00BFE8); // внутреннее кольцо
+        int q = Math.max(1, (int) (r * 0.42));                   // светящийся диск
+        fillCircle(ctx, cx, cy, q, 0xFF00D4FF);
+        int h = Math.max(1, (int) (r * 0.20));                   // белое ядро
+        fillCircle(ctx, cx, cy, h, 0xFFCFF9FF);
         int hl = Math.max(1, r / 6);                             // блик сверху-слева
-        ctx.fill(cx - r / 2, cy - r / 2 - hl, cx - r / 2 + hl, cy - r / 2, 0xB3FFFFFF);
+        ctx.fill(cx - r / 2, cy - r / 2 - hl, cx - r / 2 + hl, cy - r / 2, 0x99FFFFFF);
 
         // --- «глаз» смотрит на игрока (мы у центра кадра) ---
         int esz = Math.max(1, r / 5);
@@ -287,6 +321,22 @@ public final class JarvisHud {
             if ((backMask & (1L << k)) != 0) continue;
             ctx.fill(satPx[k] - satSz[k], satPy[k] - satSz[k],
                     satPx[k] + satSz[k] + 1, satPy[k] + satSz[k] + 1, 0xFF66F2FF);
+        }
+    }
+
+    /** Дуга из «segments» квадов — катушки дугового реактора (без аллокаций, только sin/cos). */
+    private static void drawArc(DrawContext ctx, int cx, int cy, int rad,
+                                double start, double sweep, int segments, int color) {
+        double px = cx + Math.cos(start) * rad, py = cy + Math.sin(start) * rad;
+        for (int i = 1; i <= segments; i++) {
+            double a = start + sweep * i / segments;
+            double nx = cx + Math.cos(a) * rad, ny = cy + Math.sin(a) * rad;
+            int x0 = (int) Math.round(Math.min(px, nx)), x1 = (int) Math.round(Math.max(px, nx));
+            int y0 = (int) Math.round(Math.min(py, ny)), y1 = (int) Math.round(Math.max(py, ny));
+            if (x1 == x0) x1 = x0 + 1;
+            if (y1 == y0) y1 = y0 + 1;
+            ctx.fill(x0, y0, x1 + 1, y1 + 1, color);
+            px = nx; py = ny;
         }
     }
 
