@@ -43,6 +43,13 @@ import java.util.List;
  *   реактор краснеет; тишина 8 с → возвращается к плечу;
  *   голос игрока — VoiceMonitor (javax.sound.sampled, RMS): реактор оживает,
  *   катушки ускоряются, после паузы — «Слушаю вас, сэр».
+ *
+ * МЫШЛЕНИЕ 0.5.0 (память + приоритеты + советы):
+ *   думает каждые 2 с — оценивает ситуацию по важности (здоровье → голод →
+ *   ночь + мобы → окружение → толпа) и сам решает, что сказать (не чаще раза
+ *   в 60 с, критичное — в 15–20 с); isNight method_23886 (class_1937, идентичен);
+ *   память сессии: считает стычки (hurtTime field_6235, уже верифицирован),
+ *   помнит последнюю угрозу — доклад J включает итоги.
  */
 public final class JarvisHud {
     private JarvisHud() {}
@@ -76,6 +83,15 @@ public final class JarvisHud {
     private static boolean prevSpeaking = false;
     private static long lastVoiceGreet = 0, speechStartedAt = 0;
 
+    // ===== мышление 0.5.0: память + приоритеты =====
+    private static int damageCount = 0;      // стычек за сессию (память эпизодов)
+    private static boolean prevHurt = false;
+    private static long lastThink = 0;
+    /** Не чаще одного «размышления» в 60 с (критичное — чаще, см. cd в think()). */
+    private static long lastThoughtSay = 0;
+    /** Когда в последний раз была угроза (память: «недавно был бой»). */
+    private static long lastDangerAt = 0;
+
     public static void onHud(DrawContext ctx, MinecraftClient mc) {
         if (!JarvisMod.CONFIG.enabled || mc.player == null) return;
         try {
@@ -83,6 +99,9 @@ public final class JarvisHud {
             long now = System.currentTimeMillis();
             t = now;
             if (mc.player.hurtTime > 0) combatUntil = now + 3500; // получил урон — шар прячется на 3.5 с
+            boolean hurt = mc.player.hurtTime > 0;
+            if (hurt && !prevHurt) { damageCount++; lastDangerAt = now; } // память: ещё одна стычка
+            prevHurt = hurt;
             updateMouse(mc);
             handleKeys(mc);
             logic(mc, now);
@@ -105,9 +124,10 @@ public final class JarvisHud {
 
         VoiceMonitor.start(); // микрофон (чистая Java; при недоступности — строка в лог, остальное работает)
 
-        // разведка мира и реакция на голос — раз в 100 мс внутри (свои троттлы)
+        // разведка мира, реакция на голос и «мышление» — свои троттлы внутри
         scanWorld(mc, now);
         watchVoice(mc, now);
+        think(mc, now);
 
         // TNT-тревога: не чаще раза в 2 с, только при угрозе
         if (now - lastTntCheck > 2000) {
@@ -156,6 +176,7 @@ public final class JarvisHud {
             playersNear = ps == null ? 0 : ps.size();
             hostilesNear = hs == null ? 0 : hs.size();
             boolean danger = hostilesNear >= 2 || playersNear >= 2; // «арена»: толпа или враги рядом
+            if (danger) lastDangerAt = now;                         // память: угроза прямо сейчас
             if (danger && !holdMode) {
                 holdMode = true;
                 safeSince = 0;
@@ -219,6 +240,47 @@ public final class JarvisHud {
         }
     }
 
+    // ================= мышление 0.5.0: приоритеты и советы =================
+    /**
+     * «Думает» раз в 2 с: оценивает ситуацию по приоритетам (критичное здоровье →
+     * голод → ночь + мобы → окружение → толпа) и сам решает, стоит ли говорить.
+     * Обычное размышление — не чаще раза в 60 с, критичное — 15–20 с.
+     * isNight method_23886 ()Z (class_1937 — идентичен в 1.21.1/1.21.11,
+     * вызов через class_638 = HIER); getHealth method_6032 и getFoodLevel
+     * method_7586 уже верифицированы.
+     */
+    private static void think(MinecraftClient mc, long now) {
+        try {
+            if (now - lastThink < 2000) return;
+            lastThink = now;
+            int hp = (int) Math.ceil(mc.player.getHealth());
+            int food = mc.player.getHungerManager().getFoodLevel();
+            boolean night = false;
+            try { night = mc.world.isNight(); } catch (Throwable ignored) {
+            }
+            String thought = null;
+            long cd = 60000; // обычное размышление — раз в минуту
+            if (hp <= 6) {
+                thought = "Сэр, здоровье критическое. Советую отступить и лечиться.";
+                cd = 15000;
+            } else if (food <= 4) {
+                thought = "Сэр, голод критический: регенерация стоит. Перекусите.";
+                cd = 20000;
+            } else if (night && hostilesNear > 0) {
+                thought = "Ночь, сэр, и рядом враждебные. Советую держаться света.";
+            } else if (hostilesNear >= 3) {
+                thought = "Сэр, вас окружают. Советую отступить спиной к стене.";
+            } else if (playersNear >= 4) {
+                thought = "Многолюдно, сэр. На всякий случай держусь позади вас.";
+            }
+            if (thought != null && now - lastThoughtSay > cd) {
+                lastThoughtSay = now;
+                speak(mc, thought);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     // ================= ввод =================
     private static void handleKeys(MinecraftClient mc) {
         boolean j = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_J) == GLFW.GLFW_PRESS;
@@ -259,6 +321,9 @@ public final class JarvisHud {
             if (playersNear + hostilesNear > 0)
                 env = " Вижу: " + playersNear + " игрок(ов), " + hostilesNear + " враждебных.";
             if (holdMode) env = env + " Режим: держусь позади.";
+            if (damageCount > 0)
+                env = env + " За сессию: " + damageCount + " "
+                        + (damageCount % 10 == 1 && damageCount % 100 != 11 ? "стычка" : "стычек") + ".";
             speak(mc, String.format("%sЗдоровье %d из 20. Голод %d. Координаты: %d, %d, %d. %d кадров в секунду.%s",
                     hpState, hp, food,
                     (int) mc.player.getX(), (int) mc.player.getY(), (int) mc.player.getZ(),
