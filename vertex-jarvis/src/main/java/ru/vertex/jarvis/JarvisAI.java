@@ -150,6 +150,15 @@ public final class JarvisAI {
         th.start();
     }
 
+    /** 0.11.0: прямой вопрос сэра через /джарвис (см. ChatCommandMixin).
+     *  false — мозг занят предыдущим запросом или недоступен. */
+    public static boolean ask(final String provider, final String baseUrl, final String model,
+                              final String apiKey, final String question) {
+        if (busy || !available) return false;
+        requestThought(provider, baseUrl, model, apiKey, "Вопрос сэра: " + question);
+        return true;
+    }
+
     /** Спросить ИИ о ситуации. Ответ придёт асинхронно в pollReply().
      *  Формат: Ollama — /api/chat с options; облако — OpenAI-совместимый chat/completions
      *  с Authorization: Bearer (у Groq/OpenRouter/Mistral/Gemini/OpenAI он одинаковый). */

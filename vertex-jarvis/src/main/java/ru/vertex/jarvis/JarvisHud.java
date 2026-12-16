@@ -128,7 +128,7 @@ public final class JarvisHud {
         // приветствие раз за сессию
         if (!greeted) {
             greeted = true;
-            speak(mc, "Джарвис активен, сэр. J — доклад, Шифт+J — смена режима, Контрол+Шифт+J — снимок экрана.");
+            speak(mc, "Джарвис активен, сэр. J — доклад, Шифт+J — режим, Контрол+Шифт+J — снимок, /джарвис — вопрос.");
         }
 
         VoiceMonitor.start(); // микрофон (чистая Java; при недоступности — строка в лог, остальное работает)
@@ -333,6 +333,25 @@ public final class JarvisHud {
                                     + ". Дай короткую реплику-совет по обстановке.");
                 }
             }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // ================= /джарвис — прямой вопрос сэра (0.11.0) =================
+    /** Перехват команды /джарвис <вопрос> до отправки на сервер (см. ChatCommandMixin).
+     *  Вопрос уходит в ИИ-мозг (Ollama/облако), ответ придёт в pollReply() → speak(). */
+    public static void onAsk(String question) {
+        try {
+            MinecraftClient mc = MinecraftClient.getInstance();
+            if (question.isEmpty()) {
+                speak(mc, "Сэр, напишите вопрос после команды: /джарвис как сварить ведро?");
+                return;
+            }
+            boolean ok = JarvisMod.CONFIG.aiEnabled == Boolean.TRUE
+                    && JarvisAI.ask(JarvisMod.CONFIG.aiProvider, JarvisMod.CONFIG.aiUrl,
+                            JarvisMod.CONFIG.aiModel, JarvisMod.CONFIG.aiKey, question);
+            speak(mc, ok ? "Принято, сэр. Думаю..."
+                    : "Сэр, мозг занят или недоступен (Ollama/облако). Повторите позже.");
         } catch (Throwable ignored) {
         }
     }

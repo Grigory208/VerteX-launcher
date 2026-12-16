@@ -3,7 +3,8 @@
   "package": "ru.vertex.jarvis.mixin",
   "compatibilityLevel": "JAVA_21",
   "client": [
-    "InGameHudMixin"
+    "InGameHudMixin",
+    "ChatCommandMixin"
   ],
   "injectors": {
     "defaultRequire": 0
