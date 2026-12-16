@@ -1,9 +1,13 @@
 package ru.vertex.jarvis;
 
+import net.minecraft.block.MapColor;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.entity.TntEntity;
+import net.minecraft.entity.mob.HostileEntity;
+import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.text.Text;
+import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import org.lwjgl.glfw.GLFW;
 
@@ -29,6 +33,16 @@ import java.util.List;
  *
  * Позиция: у ЛЕВОГО ПЛЕЧА игрока (yaw-относительно) — не пересекает прицел;
  * детализация — дуговой реактор: вращающиеся катушки, кольца, диск, белое ядро.
+ *
+ * МОЗГ 0.4.0 (клиентский «моб»: сервер ни о чём не знает):
+ *   разведка раз в 5 с — игроки/враждебные мобы в Box 24×12×24 (getEntitiesByClass
+ *   method_8390, владелец class_1924 EntityView, вызов через class_638 = HIER),
+ *   тип поверхности — getMapColor method_26205 (владелец class_4970$class_4971, вызов
+ *   через class_2680 = HIER) + константы MapColor class_3620 (идентичны в обеих);
+ *   >=2 врагов или >=2 чужих игроков → holdMode: шар отступает на 6 блоков за спину,
+ *   реактор краснеет; тишина 8 с → возвращается к плечу;
+ *   голос игрока — VoiceMonitor (javax.sound.sampled, RMS): реактор оживает,
+ *   катушки ускоряются, после паузы — «Слушаю вас, сэр».
  */
 public final class JarvisHud {
     private JarvisHud() {}
@@ -50,6 +64,17 @@ public final class JarvisHud {
     private static boolean tntNear = false;
     /** До какого времени прятать шар (бой: hurtTime > 0 → +3.5 с), чтобы не мешал в PvP. */
     private static long combatUntil = 0;
+
+    // ===== мозг 0.4.0: разведка + голос =====
+    private static long lastScan = 0;
+    private static int playersNear, hostilesNear;
+    /** Истина, когда рядом угроза (>=2 врагов или >=2 чужих игроков): шар отступает за спину. */
+    private static boolean holdMode = false;
+    private static long safeSince = 0;
+    private static String terrain = null;
+    private static long lastTerrainSay = 0;
+    private static boolean prevSpeaking = false;
+    private static long lastVoiceGreet = 0, speechStartedAt = 0;
 
     public static void onHud(DrawContext ctx, MinecraftClient mc) {
         if (!JarvisMod.CONFIG.enabled || mc.player == null) return;
@@ -78,6 +103,12 @@ public final class JarvisHud {
             speak(mc, "Джарвис активен, сэр. Жму J — доклад, Шифт и J — смена режима.");
         }
 
+        VoiceMonitor.start(); // микрофон (чистая Java; при недоступности — строка в лог, остальное работает)
+
+        // разведка мира и реакция на голос — раз в 100 мс внутри (свои троттлы)
+        scanWorld(mc, now);
+        watchVoice(mc, now);
+
         // TNT-тревога: не чаще раза в 2 с, только при угрозе
         if (now - lastTntCheck > 2000) {
             lastTntCheck = now;
@@ -99,6 +130,92 @@ public final class JarvisHud {
                 tntNear = danger;
             } catch (Throwable ignored) {
             }
+        }
+    }
+
+    // ================= мозг 0.4.0: разведка мира =================
+    /**
+     * Джарвис «смотрит» на мир буквально: раз в 5 с сканирует Box 24×12×24 вокруг игрока —
+     * чужие игроки (PlayerEntity class_1657), враждебные мобы (HostileEntity class_1588),
+     * тип поверхности под ногами (MapColor class_3620). Решает, безопасно ли лететь рядом:
+     * толпа/враги → отступает за спину и краснеет; тишина 8 с → возвращается к плечу.
+     * getEntitiesByClass method_8390 (владелец class_1924 EntityView, вызов через class_638 = HIER),
+     * isAlive method_5805 (class_1297), getMapColor method_26205 (владелец class_4970$class_4971,
+     * вызов через class_2680 = HIER) — идентичны в 1.21.1 и 1.21.11.
+     */
+    private static void scanWorld(MinecraftClient mc, long now) {
+        try {
+            if (now - lastScan < 5000) return;
+            lastScan = now;
+            double px = mc.player.getX(), py = mc.player.getY(), pz = mc.player.getZ();
+            Box box = new Box(px - 12, py - 6, pz - 12, px + 12, py + 6, pz + 12);
+            List<PlayerEntity> ps = mc.world.getEntitiesByClass(PlayerEntity.class, box,
+                    p -> p != null && p != mc.player && p.isAlive());
+            List<HostileEntity> hs = mc.world.getEntitiesByClass(HostileEntity.class, box,
+                    h -> h != null && h.isAlive());
+            playersNear = ps == null ? 0 : ps.size();
+            hostilesNear = hs == null ? 0 : hs.size();
+            boolean danger = hostilesNear >= 2 || playersNear >= 2; // «арена»: толпа или враги рядом
+            if (danger && !holdMode) {
+                holdMode = true;
+                safeSince = 0;
+                if (now - lastSay > 4000)
+                    speak(mc, "Сэр, фиксирую угрозу: рядом " + (hostilesNear + playersNear)
+                            + " враждебных/игроков. Держусь позади вас.");
+            } else if (!danger && holdMode) {
+                if (safeSince == 0) safeSince = now;
+                else if (now - safeSince > 8000) {
+                    holdMode = false;
+                    safeSince = 0;
+                    if (now - lastSay > 4000) speak(mc, "Угроза миновала, сэр. Возвращаюсь к плечу.");
+                }
+            }
+            // поверхность под ногами: по цвету на карте (MapColor) — дёшево и версия-иммунно
+            BlockPos bp = BlockPos.ofFloored(px, py - 0.5, pz);
+            MapColor mcol = mc.world.getBlockState(bp).getMapColor(mc.world, bp);
+            String terr = classify(mcol);
+            if (terr != null && !terr.equals(terrain) && now - lastTerrainSay > 25000 && now - lastSay > 8000) {
+                lastTerrainSay = now;
+                speak(mc, "Сэр, наблюдение: вокруг " + terr + "."
+                        + (playersNear + hostilesNear > 0
+                           ? " Рядом: " + playersNear + " игрок(ов), " + hostilesNear + " враждебных." : ""));
+            }
+            terrain = terr;
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** MapColor (class_3620) → человеческое название поверхности (константы идентичны в обеих версиях). */
+    private static String classify(MapColor c) {
+        if (c == null) return null;
+        if (c == MapColor.WATER_BLUE) return "вода";
+        if (c == MapColor.PALE_GREEN || c == MapColor.EMERALD_GREEN) return "трава";
+        if (c == MapColor.DIRT_BROWN) return "земля";
+        if (c == MapColor.OAK_TAN) return "лес";
+        if (c == MapColor.PALE_YELLOW) return "песок";
+        if (c == MapColor.WHITE || c == MapColor.WHITE_GRAY) return "снег";
+        if (c == MapColor.STONE_GRAY || c == MapColor.DEEPSLATE_GRAY || c == MapColor.IRON_GRAY) return "камень";
+        if (c == MapColor.LICHEN_GREEN) return "мшистый камень";
+        return null;
+    }
+
+    // ================= мозг 0.4.0: голос игрока =================
+    /** Реакция на голос (громкость микрофона, НЕ распознавание слов): после паузы > 4 с
+     *  Джарвис «просыпается» — «Слушаю вас, сэр» (не чаще раза в 45 с). */
+    private static void watchVoice(MinecraftClient mc, long now) {
+        try {
+            if (!VoiceMonitor.isAvailable()) return;
+            boolean speaking = VoiceMonitor.isSpeaking();
+            if (speaking && !prevSpeaking) speechStartedAt = now;
+            if (!speaking && prevSpeaking && speechStartedAt > 0
+                    && now - speechStartedAt > 400           // была настоящая речь, а не щелчок
+                    && now - speechStartedAt < 20000
+                    && now - lastVoiceGreet > 45000 && now - lastSay > 3000) {
+                lastVoiceGreet = now;
+                speak(mc, "Слушаю вас, сэр.");
+            }
+            prevSpeaking = speaking;
+        } catch (Throwable ignored) {
         }
     }
 
@@ -138,10 +255,14 @@ public final class JarvisHud {
             int hp = (int) Math.ceil(mc.player.getHealth());
             int food = mc.player.getHungerManager().getFoodLevel();
             String hpState = hp <= 6 ? "Сэр, здоровье критическое! " : "";
-            speak(mc, String.format("%sЗдоровье %d из 20. Голод %d. Координаты: %d, %d, %d. %d кадров в секунду.",
+            String env = "";
+            if (playersNear + hostilesNear > 0)
+                env = " Вижу: " + playersNear + " игрок(ов), " + hostilesNear + " враждебных.";
+            if (holdMode) env = env + " Режим: держусь позади.";
+            speak(mc, String.format("%sЗдоровье %d из 20. Голод %d. Координаты: %d, %d, %d. %d кадров в секунду.%s",
                     hpState, hp, food,
                     (int) mc.player.getX(), (int) mc.player.getY(), (int) mc.player.getZ(),
-                    mc.getCurrentFps()));
+                    mc.getCurrentFps(), env));
         } catch (Throwable ignored) {
         }
     }
@@ -235,10 +356,13 @@ public final class JarvisHud {
         double pitchR = Math.toRadians(mc.player.getPitch());
 
         // --- цель шара в мире: у ЛЕВОГО ПЛЕЧА игрока (yaw-относительно) — не лезет в прицел в PvP;
+        // в holdMode (угроза рядом) — отступает на 6 блоков ЗА СПИНУ и ниже, чтобы не отвлекать;
         // при повороте камере шар плавно «догоняет» (lerp 0.08), при беге отстаёт — живой компаньон
-        double tx = mc.player.getX() + Math.cos(yawR) * 2.6 + Math.sin(yawR) * 1.4; // влево + чуть назад
-        double ty = mc.player.getY() + 1.6 + Math.sin(t / 450.0) * 0.12;           // лёгкий боб
-        double tz = mc.player.getZ() + Math.sin(yawR) * 2.6 - Math.cos(yawR) * 1.4;
+        double back = holdMode ? 6.0 : 1.4;   // назад от игрока
+        double side = holdMode ? 2.0 : 2.6;   // влево
+        double tx = mc.player.getX() + Math.cos(yawR) * side + Math.sin(yawR) * back;
+        double ty = mc.player.getY() + (holdMode ? 1.2 : 1.6) + Math.sin(t / 450.0) * 0.12;
+        double tz = mc.player.getZ() + Math.sin(yawR) * side - Math.cos(yawR) * back;
         if (Double.isNaN(orbWX)) { orbWX = tx; orbWY = ty; orbWZ = tz; }
         orbWX += (tx - orbWX) * 0.08;
         orbWY += (ty - orbWY) * 0.08;
@@ -293,20 +417,33 @@ public final class JarvisHud {
         // --- проверка стен: луч глаза → шар ---
         if (occluded(mc, ex, ey, ez, orbWX, orbWY, orbWZ)) return;
 
-        // --- ДУГОВОЙ РЕАКТОР (как в фильме): ореол → корпус → катушки → диск → ядро ---
         int cx = (int) Math.round(sx), cy = (int) Math.round(sy);
-        fillCircle(ctx, cx, cy, r + 4, 0x1E00D4FF);              // мягкий ореол
-        ring(ctx, cx, cy, r + 1, 0x7A00E5FF);                    // корпус
-        fillCircle(ctx, cx, cy, r, 0x5C00202E);                  // тёмное нутро
-        double base = (t % 6000) / 6000.0 * Math.PI * 2.0;       // 3 вращающиеся катушки-дуги (70° каждая)
+
+        // --- скан-импульс: после разведки (каждые 5 с) по шару пробегает циановое кольцо ---
+        long sinceScan = t - lastScan;
+        if (sinceScan >= 0 && sinceScan < 900) {
+            int a = 0x66 - (int) (0x60 * sinceScan / 900);       // 0x66 → 0x06
+            ring(ctx, cx, cy, r + 2 + (int) (sinceScan / 60), (a << 24) | 0x00D4FF);
+        }
+
+        // --- ДУГОВОЙ РЕАКТОР (как в фильме): ореол → корпус → катушки → диск → ядро;
+        // holdMode — красный режим; голос (vg) — ореол ярче, катушки быстрее, ядро пульсирует ---
+        double vg = VoiceMonitor.getLevel();
+        fillCircle(ctx, cx, cy, r + 4 + (int) (vg * 3),
+                ((0x1E + (int) (0x46 * vg)) << 24) | (holdMode ? 0xFF2020 : 0x00D4FF));
+        ring(ctx, cx, cy, r + 1, holdMode ? 0x7AE53A3A : 0x7A00E5FF);
+        fillCircle(ctx, cx, cy, r, holdMode ? 0x5C2E0202 : 0x5C00202E);
+        // 3 вращающиеся катушки-дуги (70° каждая); голос ускоряет, угроза замедляет
+        long coilPeriod = holdMode ? 9000 : (long) (6000.0 / (1.0 + 1.3 * vg));
+        double base = (t % coilPeriod) / (double) coilPeriod * Math.PI * 2.0;
         for (int k = 0; k < 3; k++) {
             drawArc(ctx, cx, cy, Math.max(2, r - 2), base + k * 2.0944, 1.22, 8,
-                    k == 0 ? 0xCC00E5FF : 0x8C00CCE8);
+                    k == 0 ? (holdMode ? 0xCCFF3A3A : 0xCC00E5FF) : (holdMode ? 0x8CE82828 : 0x8C00CCE8));
         }
-        ring(ctx, cx, cy, Math.max(1, (int) (r * 0.55)), 0x8C00BFE8); // внутреннее кольцо
+        ring(ctx, cx, cy, Math.max(1, (int) (r * 0.55)), holdMode ? 0x8CE82E2E : 0x8C00BFE8);
         int q = Math.max(1, (int) (r * 0.42));                   // светящийся диск
-        fillCircle(ctx, cx, cy, q, 0xFF00D4FF);
-        int h = Math.max(1, (int) (r * 0.20));                   // белое ядро
+        fillCircle(ctx, cx, cy, q, holdMode ? 0xFFFF3A3A : 0xFF00D4FF);
+        int h = Math.max(1, (int) (r * 0.20) + (int) (vg * 1.5)); // белое ядро пульсирует от голоса
         fillCircle(ctx, cx, cy, h, 0xFFCFF9FF);
         int hl = Math.max(1, r / 6);                             // блик сверху-слева
         ctx.fill(cx - r / 2, cy - r / 2 - hl, cx - r / 2 + hl, cy - r / 2, 0x99FFFFFF);
