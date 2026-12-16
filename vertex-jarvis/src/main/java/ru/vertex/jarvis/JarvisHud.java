@@ -317,6 +317,7 @@ public final class JarvisHud {
                 double load = JarvisAI.systemLoad();
                 double cpuMax = JarvisMod.CONFIG.aiCpuMax == null ? 0.90 : JarvisMod.CONFIG.aiCpuMax;
                 if (critical || !JarvisAI.isAvailable() || (load >= 0 && load > cpuMax)) {
+                    if (!critical && load >= 0 && load > cpuMax) JarvisMemory.countGuard(); // 0.12.0 телеметрия
                     speak(mc, thought);
                 } else {
                     // ИИ-мозг: отдаём ЕМУ собранную самим Джарвисом обстановку —
@@ -330,6 +331,8 @@ public final class JarvisHud {
                                     + ", поверхность: " + (terrain == null ? "неизвестна" : terrain)
                                     + (holdMode ? ", режим: держусь позади от угрозы" : "")
                                     + (damageCount > 0 ? ", стычек за сессию: " + damageCount : "")
+                                    // 0.12.0: постоянная память (OpenJarvis-style) — ИИ «помнит» сэра
+                                    + (JarvisMemory.notesForAI().isEmpty() ? "" : ". Память о сэре: " + JarvisMemory.notesForAI())
                                     + ". Дай короткую реплику-совет по обстановке.");
                 }
             }
@@ -337,16 +340,56 @@ public final class JarvisHud {
         }
     }
 
-    // ================= /джарвис — прямой вопрос сэра (0.11.0) =================
+    // ================= /джарвис — прямой вопрос сэра (0.11.0; память 0.12.0) =================
+    /** Начало сессии (для сводки). */
+    private static final long sessionStartAt = System.currentTimeMillis();
+
     /** Перехват команды /джарвис <вопрос> до отправки на сервер (см. ChatCommandMixin).
+     *  0.12.0 (по мотивам OpenJarvis): память и сводка сессии — локально, без ИИ.
      *  Вопрос уходит в ИИ-мозг (Ollama/облако), ответ придёт в pollReply() → speak(). */
     public static void onAsk(String question) {
         try {
             MinecraftClient mc = MinecraftClient.getInstance();
             if (question.isEmpty()) {
-                speak(mc, "Сэр, напишите вопрос после команды: /джарвис как сварить ведро?");
+                speak(mc, "Сэр: /джарвис вопрос, /джарвис запомни …, /джарвис память, /джарвис сводка, /джарвис забудь всё.");
                 return;
             }
+            String lower = question.toLowerCase();
+            // ---- память (OpenJarvis-style: помнит сэра между сессиями) ----
+            if (lower.startsWith("запомни")) {
+                String note = question.substring(7).trim();
+                String saved = JarvisMemory.addNote(note);
+                speak(mc, saved == null ? "Сэр, что именно запомнить?"
+                        : "Запомнил, сэр: " + saved + ".");
+                return;
+            }
+            if (lower.startsWith("память")) {
+                String notes = JarvisMemory.recentNotes(3);
+                speak(mc, notes.isEmpty() ? "Память пуста, сэр. Скажите: /джарвис запомни …"
+                        : "В памяти, сэр: " + notes + ".");
+                return;
+            }
+            if (lower.startsWith("забудь")) {
+                JarvisMemory.forgetAll();
+                speak(mc, "Память очищена, сэр.");
+                return;
+            }
+            // ---- сводка сессии (аналог morning digest, локально, 0 нагрузки) ----
+            if (lower.startsWith("сводка")) {
+                long min = (System.currentTimeMillis() - sessionStartAt) / 60000L;
+                String gut = String.valueOf(Math.round(JarvisNet.danger(
+                        (int) Math.ceil(mc.player.getHealth()),
+                        mc.player.getHungerManager().getFoodLevel(), false,
+                        hostilesNear, playersNear, mc.player.hurtTime > 0) * 100));
+                speak(mc, "Сводка, сэр: сессия " + min + " " + (min % 10 == 1 && min % 100 != 11 ? "минута" : "минут")
+                        + ", стычек за сессию: " + damageCount
+                        + ", мыслей ИИ всего: " + JarvisMemory.thoughtCount()
+                        + ", сессий я помню: " + JarvisMemory.sessionCount()
+                        + ", заметок в памяти: " + JarvisMemory.noteCount()
+                        + ", чуйка сейчас: " + gut + "%.");
+                return;
+            }
+            // ---- обычный вопрос в ИИ ----
             boolean ok = JarvisMod.CONFIG.aiEnabled == Boolean.TRUE
                     && JarvisAI.ask(JarvisMod.CONFIG.aiProvider, JarvisMod.CONFIG.aiUrl,
                             JarvisMod.CONFIG.aiModel, JarvisMod.CONFIG.aiKey, question);
@@ -401,6 +444,7 @@ public final class JarvisHud {
             }
             float gut = JarvisNet.danger(hp, food, night, hostilesNear, playersNear, mc.player.hurtTime > 0);
             env = env + String.format(" Чуйка: %d%%.", Math.round(gut * 100));
+            env = env + JarvisMemory.telemetry(); // 0.12.0: учёт мыслей ИИ и предохранителя
             // 0.10.0 «руки»: время и погода (погода — только если aiCity задан; кэш 10 мин, fetch в daemon-потоке)
             env = env + " Время " + JarvisHands.clock() + ".";
             String wx = JarvisHands.weather();

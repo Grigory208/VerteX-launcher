@@ -16,6 +16,7 @@ public class JarvisMod implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         CONFIG.load();
-        LOGGER.info("[vertexjarvis] готов: J — доклад, Shift+J — смена режима игры.");
+        JarvisMemory.load(); // 0.12.0: постоянная память (заметки сэра + телеметрия)
+        LOGGER.info("[vertexjarvis] готов: J — доклад, /джарвис — вопрос.");
     }
 }

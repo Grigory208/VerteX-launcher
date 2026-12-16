@@ -171,6 +171,7 @@ public final class JarvisAI {
         Thread th = new Thread("VertexJarvis-AI") {
             @Override
             public void run() {
+                final long t0 = System.currentTimeMillis(); // 0.12.0: телеметрия (учёт времени мысли)
                 try {
                     String m = model == null || model.isEmpty()
                             ? (cloud ? "llama-3.1-8b-instant" : "qwen2.5:0.5b") : model;
@@ -217,6 +218,7 @@ public final class JarvisAI {
                         if (!content.isEmpty()) {
                             pendingReply = content;
                             lastError = "";
+                            JarvisMemory.countThought(System.currentTimeMillis() - t0); // 0.12.0
                             return;
                         }
                     }
