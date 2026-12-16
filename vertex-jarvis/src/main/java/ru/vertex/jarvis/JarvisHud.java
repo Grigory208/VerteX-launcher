@@ -50,6 +50,13 @@ import java.util.List;
  *   в 60 с, критичное — в 15–20 с); isNight method_23886 (class_1937, идентичен);
  *   память сессии: считает стычки (hurtTime field_6235, уже верифицирован),
  *   помнит последнюю угрозу — доклад J включает итоги.
+ *
+ * ИИ-МОЗГ 0.6.0 (как у модов Jarvis AI butler / ai-companion):
+ *   если запущен локальный Ollama (по умолчанию qwen2.5:0.5b на 127.0.0.1:11434),
+ *   Джарвис отправляет ему собранную им самим обстановку (здоровье, ночь, мобы,
+ *   поверхность, память) и озвучивает ЕГО ответ; критичные реплики (здоровье,
+ *   голод) всегда мгновенные по правилам — не ждут модель. Ollama не запущен —
+ *   честно работают правила. Вся сеть в daemon-потоке, в кадре ноль затрат.
  */
 public final class JarvisHud {
     private JarvisHud() {}
@@ -123,6 +130,16 @@ public final class JarvisHud {
         }
 
         VoiceMonitor.start(); // микрофон (чистая Java; при недоступности — строка в лог, остальное работает)
+
+        // ИИ-мозг: зонд связи с Ollama (свой троттл) + готовые ответы из daemon-потока
+        if (JarvisMod.CONFIG.aiEnabled == Boolean.TRUE) {
+            JarvisAI.ensureProbed(JarvisMod.CONFIG.aiUrl);
+            String ai = JarvisAI.pollReply();
+            if (ai != null) {
+                lastThoughtSay = now;
+                speak(mc, ai);
+            }
+        }
 
         // разведка мира, реакция на голос и «мышление» — свои троттлы внутри
         scanWorld(mc, now);
@@ -259,13 +276,16 @@ public final class JarvisHud {
             try { night = mc.world.isNight(); } catch (Throwable ignored) {
             }
             String thought = null;
-            long cd = 60000; // обычное размышление — раз в минуту
+            boolean critical = false; // критичные реплики всегда мгновенные (не ждём модель)
+            long cd = JarvisAI.isAvailable() ? 75000 : 60000; // с ИИ реже: модель на слабом CPU думает подольше
             if (hp <= 6) {
                 thought = "Сэр, здоровье критическое. Советую отступить и лечиться.";
                 cd = 15000;
+                critical = true;
             } else if (food <= 4) {
                 thought = "Сэр, голод критический: регенерация стоит. Перекусите.";
                 cd = 20000;
+                critical = true;
             } else if (night && hostilesNear > 0) {
                 thought = "Ночь, сэр, и рядом враждебные. Советую держаться света.";
             } else if (hostilesNear >= 3) {
@@ -275,7 +295,21 @@ public final class JarvisHud {
             }
             if (thought != null && now - lastThoughtSay > cd) {
                 lastThoughtSay = now;
-                speak(mc, thought);
+                if (critical || !JarvisAI.isAvailable()) {
+                    speak(mc, thought);
+                } else {
+                    // ИИ-мозг: отдаём ЕМУ собранную самим Джарвисом обстановку —
+                    // ответ придёт асинхронно в pollReply() (см. logic)
+                    JarvisAI.requestThought(JarvisMod.CONFIG.aiUrl, JarvisMod.CONFIG.aiModel,
+                            "Ситуация игрока: здоровье " + hp + "/20, голод " + food + "/20, "
+                                    + (night ? "ночь" : "день")
+                                    + ", рядом чужих игроков: " + playersNear
+                                    + ", враждебных мобов: " + hostilesNear
+                                    + ", поверхность: " + (terrain == null ? "неизвестна" : terrain)
+                                    + (holdMode ? ", режим: держусь позади от угрозы" : "")
+                                    + (damageCount > 0 ? ", стычек за сессию: " + damageCount : "")
+                                    + ". Дай короткую реплику-совет по обстановке.");
+                }
             }
         } catch (Throwable ignored) {
         }
@@ -321,6 +355,7 @@ public final class JarvisHud {
             if (playersNear + hostilesNear > 0)
                 env = " Вижу: " + playersNear + " игрок(ов), " + hostilesNear + " враждебных.";
             if (holdMode) env = env + " Режим: держусь позади.";
+            env = env + " Мозг: " + (JarvisAI.isAvailable() ? "ИИ (Ollama) активен." : "правила.");
             if (damageCount > 0)
                 env = env + " За сессию: " + damageCount + " "
                         + (damageCount % 10 == 1 && damageCount % 100 != 11 ? "стычка" : "стычек") + ".";

@@ -16,6 +16,11 @@ public final class JarvisConfig {
     public boolean voice = true;    // озвучка реплик (ванильный диктор)
     public boolean showOrb = true;  // шар виден (Ctrl+J переключает)
 
+    // ===== ИИ-мозг 0.6.0 (локальный Ollama; если не запущен — правила think 0.5.0) =====
+    public Boolean aiEnabled = Boolean.TRUE;          // пробовать LLM (Boolean, чтобы старые конфиги не отключали ИИ)
+    public String aiModel = "qwen2.5:0.5b";           // модель: ollama pull qwen2.5:0.5b (~400 МБ)
+    public String aiUrl = "http://127.0.0.1:11434";   // адрес локального Ollama
+
     private transient Path path;
 
     public void load() {
@@ -28,6 +33,13 @@ public final class JarvisConfig {
                     this.enabled = parsed.enabled;
                     this.voice = parsed.voice;
                     this.showOrb = parsed.showOrb;
+                    // ИИ-поля: в старых конфигах их нет (Gson дал null/false) — аккуратно,
+                    // чтобы апгрейд 0.5.0 → 0.6.0 не отключил мозг молча
+                    this.aiEnabled = parsed.aiEnabled == null ? Boolean.TRUE : parsed.aiEnabled;
+                    this.aiModel = parsed.aiModel == null || parsed.aiModel.isEmpty()
+                            ? "qwen2.5:0.5b" : parsed.aiModel;
+                    this.aiUrl = parsed.aiUrl == null || parsed.aiUrl.isEmpty()
+                            ? "http://127.0.0.1:11434" : parsed.aiUrl;
                 }
             }
         } catch (Throwable t) {
