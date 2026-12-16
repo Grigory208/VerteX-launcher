@@ -128,7 +128,7 @@ public final class JarvisHud {
         // приветствие раз за сессию
         if (!greeted) {
             greeted = true;
-            speak(mc, "Джарвис активен, сэр. Жму J — доклад, Шифт и J — смена режима.");
+            speak(mc, "Джарвис активен, сэр. J — доклад, Шифт+J — смена режима, Контрол+Шифт+J — снимок экрана.");
         }
 
         VoiceMonitor.start(); // микрофон (чистая Java; при недоступности — строка в лог, остальное работает)
@@ -142,6 +142,10 @@ public final class JarvisHud {
                 speak(mc, ai);
             }
         }
+
+        // 0.10.0 «руки»: результат скриншота из daemon-потока (Robot)
+        String shot = JarvisHands.pollShot();
+        if (shot != null) speak(mc, shot);
 
         // разведка мира, реакция на голос и «мышление» — свои троттлы внутри
         scanWorld(mc, now);
@@ -339,13 +343,12 @@ public final class JarvisHud {
         if (j && !prevJ) {
             boolean ctrl = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_LEFT_CONTROL) == GLFW.GLFW_PRESS
                     || GLFW.glfwGetKey(window, GLFW.GLFW_KEY_RIGHT_CONTROL) == GLFW.GLFW_PRESS;
-            if (ctrl) toggleOrb(mc);
-            else {
-                boolean shift = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_LEFT_SHIFT) == GLFW.GLFW_PRESS
-                        || GLFW.glfwGetKey(window, GLFW.GLFW_KEY_RIGHT_SHIFT) == GLFW.GLFW_PRESS;
-                if (shift) switchGameMode(mc);
-                else report(mc);
-            }
+            boolean shift = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_LEFT_SHIFT) == GLFW.GLFW_PRESS
+                    || GLFW.glfwGetKey(window, GLFW.GLFW_KEY_RIGHT_SHIFT) == GLFW.GLFW_PRESS;
+            if (ctrl && shift) JarvisHands.screenshot(); // 0.10.0: снимок экрана (java.awt.Robot, daemon)
+            else if (ctrl) toggleOrb(mc);
+            else if (shift) switchGameMode(mc);
+            else report(mc);
         }
         prevJ = j;
     }
@@ -379,6 +382,10 @@ public final class JarvisHud {
             }
             float gut = JarvisNet.danger(hp, food, night, hostilesNear, playersNear, mc.player.hurtTime > 0);
             env = env + String.format(" Чуйка: %d%%.", Math.round(gut * 100));
+            // 0.10.0 «руки»: время и погода (погода — только если aiCity задан; кэш 10 мин, fetch в daemon-потоке)
+            env = env + " Время " + JarvisHands.clock() + ".";
+            String wx = JarvisHands.weather();
+            if (wx != null) env = env + " " + wx;
             String brain = JarvisAI.isAvailable()
                     ? ("ollama".equalsIgnoreCase(String.valueOf(JarvisMod.CONFIG.aiProvider))
                        ? "ИИ (Ollama) активен." : "ИИ (облако: " + JarvisMod.CONFIG.aiProvider + ") активен.")

@@ -24,6 +24,7 @@ public final class JarvisConfig {
     public String aiUrl = "http://127.0.0.1:11434";   // адрес локального Ollama
     public Integer aiEverySec = 120;                  // 0.8.0: не чаще раза в N секунд думать ИИ (меньше нагрузка)
     public Double aiCpuMax = 0.90;                    // 0.8.0: предохранитель — если CPU системы занят сильнее, ИИ молчит (правила)
+    public String aiCity = "";                        // 0.10.0: город для погоды в докладе (например "Москва"); пусто — без погоды
 
     private transient Path path;
 
@@ -51,6 +52,8 @@ public final class JarvisConfig {
                     this.aiEverySec = (parsed.aiEverySec == null || parsed.aiEverySec < 30) ? 120 : parsed.aiEverySec;
                     this.aiCpuMax = (parsed.aiCpuMax == null || parsed.aiCpuMax <= 0.0 || parsed.aiCpuMax > 1.0)
                             ? 0.90 : parsed.aiCpuMax;
+                    // 0.10.0: город для погоды (пусто — функции погоды нет)
+                    this.aiCity = parsed.aiCity == null ? "" : parsed.aiCity;
                 }
             }
         } catch (Throwable t) {
