@@ -22,6 +22,8 @@ public final class JarvisConfig {
     public String aiKey = "";                         // API-ключ облака (секрет! в файле на твоём ПК, никому не показывай)
     public String aiModel = "qwen2.5:0.5b";           // ollama: ollama pull qwen2.5:0.5b (~400 МБ); облако — имя модели провайдера
     public String aiUrl = "http://127.0.0.1:11434";   // адрес локального Ollama
+    public Integer aiEverySec = 120;                  // 0.8.0: не чаще раза в N секунд думать ИИ (меньше нагрузка)
+    public Double aiCpuMax = 0.90;                    // 0.8.0: предохранитель — если CPU системы занят сильнее, ИИ молчит (правила)
 
     private transient Path path;
 
@@ -45,6 +47,10 @@ public final class JarvisConfig {
                             ? "qwen2.5:0.5b" : parsed.aiModel;
                     this.aiUrl = parsed.aiUrl == null || parsed.aiUrl.isEmpty()
                             ? "http://127.0.0.1:11434" : parsed.aiUrl;
+                    // 0.8.0: примитивов нет в старом конфиге → Gson дал 0/null — чиним дефолтами
+                    this.aiEverySec = (parsed.aiEverySec == null || parsed.aiEverySec < 30) ? 120 : parsed.aiEverySec;
+                    this.aiCpuMax = (parsed.aiCpuMax == null || parsed.aiCpuMax <= 0.0 || parsed.aiCpuMax > 1.0)
+                            ? 0.90 : parsed.aiCpuMax;
                 }
             }
         } catch (Throwable t) {

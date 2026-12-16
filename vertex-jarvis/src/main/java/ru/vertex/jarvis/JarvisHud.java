@@ -279,7 +279,10 @@ public final class JarvisHud {
             }
             String thought = null;
             boolean critical = false; // критичные реплики всегда мгновенные (не ждём модель)
-            long cd = JarvisAI.isAvailable() ? 75000 : 60000; // с ИИ реже: модель на слабом CPU думает подольше
+            // 0.8.0: частота размышлений ИИ настраивается (aiEverySec, по умолчанию 120 с):
+            // реже думает = меньше СРЕДНЯЯ нагрузка на слабый CPU
+            int every = JarvisMod.CONFIG.aiEverySec == null ? 120 : JarvisMod.CONFIG.aiEverySec;
+            long cd = JarvisAI.isAvailable() ? Math.max(75000, every * 1000L) : 60000;
             if (hp <= 6) {
                 thought = "Сэр, здоровье критическое. Советую отступить и лечиться.";
                 cd = 15000;
@@ -297,7 +300,12 @@ public final class JarvisHud {
             }
             if (thought != null && now - lastThoughtSay > cd) {
                 lastThoughtSay = now;
-                if (critical || !JarvisAI.isAvailable()) {
+                // 0.8.0 ПРОЦЕССОРНЫЙ ПРЕДОХРАНИТЕЛЬ: если CPU системы занят сильнее aiCpuMax
+                // (по умолчанию 90%) — не будим модель, отвечаем правилами. Игра важнее.
+                // systemLoad() — JDK-API (com.sun.management), не Minecraft, версия-иммунно.
+                double load = JarvisAI.systemLoad();
+                double cpuMax = JarvisMod.CONFIG.aiCpuMax == null ? 0.90 : JarvisMod.CONFIG.aiCpuMax;
+                if (critical || !JarvisAI.isAvailable() || (load >= 0 && load > cpuMax)) {
                     speak(mc, thought);
                 } else {
                     // ИИ-мозг: отдаём ЕМУ собранную самим Джарвисом обстановку —

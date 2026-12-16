@@ -53,6 +53,25 @@ public final class JarvisAI {
         return r;
     }
 
+    /**
+     * 0.8.0 ПРОЦЕССОРНЫЙ ПРЕДОХРАНИТЕЛЬ: загрузка CPU всей системы 0..1
+     * (com.sun.management.OperatingSystemMXBean.getCpuLoad — JDK-API, не Minecraft,
+     * версия-иммунно). Если ПК занят сильнее aiCpuMax — Джарвис НЕ будит модель и
+     * отвечает правилами: игра важнее размышлений. -1 = ОС не даёт измерить.
+     */
+    public static double systemLoad() {
+        try {
+            java.lang.management.OperatingSystemMXBean os =
+                    java.lang.management.ManagementFactory.getOperatingSystemMXBean();
+            if (os instanceof com.sun.management.OperatingSystemMXBean sun) {
+                double v = sun.getCpuLoad();
+                if (v >= 0.0 && v <= 1.0) return v;
+            }
+        } catch (Throwable ignored) {
+        }
+        return -1.0;
+    }
+
     /** Провайдер — облако? (все OpenAI-совместимые — один и тот же код запроса) */
     private static boolean isCloud(String provider) {
         String p = provider == null ? "ollama" : provider.toLowerCase();
