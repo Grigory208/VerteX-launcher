@@ -212,11 +212,11 @@ public final class JarvisAI {
         if (json == null) return null;
         Matcher mo = CONTENT.matcher(json);
         String raw = null;
-        int s = -1, e = -1;
-        while (mo.find()) { raw = mo.group(1); s = mo.start(1); e = mo.end(1); }
+        int gs = -1, ge = -1;
+        while (mo.find()) { raw = mo.group(1); gs = mo.start(1); ge = mo.end(1); }
         if (raw == null) return null;
         StringBuilder sb = new StringBuilder(64);
-        for (int k = s; k < e; k++) {
+        for (int k = gs; k < ge; k++) {
             char ch = json.charAt(k);
             if (ch == '"') return sb.toString();
             if (ch == '\\') {
