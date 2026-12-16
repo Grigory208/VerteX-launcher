@@ -5,6 +5,8 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * ИИ-мозг 0.6.0: подключение к локальной LLM через Ollama (по умолчанию
@@ -35,6 +37,10 @@ public final class JarvisAI {
     private static volatile String lastError = "";
     private static volatile boolean everOk = false;     // чтобы залогировать подключение один раз
 
+    /** Поле "content": "..." в ответе (один парсер и для Ollama, и для OpenAI-совместимых;
+     *  "reasoning_content" не совпадает — перед content нет кавычки). */
+    private static final Pattern CONTENT = Pattern.compile("\"content\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"");
+
     public static boolean isAvailable() { return available; }
 
     /** Последняя ошибка связи с Ollama (для диагностики, не для игры). */
@@ -47,9 +53,46 @@ public final class JarvisAI {
         return r;
     }
 
-    /** Проверка связи (GET /api/tags): при недоступности раз в 60 с, при живой связи раз в 5 мин. */
-    public static void ensureProbed(final String baseUrl) {
-        if (busy || baseUrl == null || baseUrl.isEmpty()) return;
+    /** Провайдер — облако? (все OpenAI-совместимые — один и тот же код запроса) */
+    private static boolean isCloud(String provider) {
+        String p = provider == null ? "ollama" : provider.toLowerCase();
+        return p.equals("groq") || p.equals("openrouter") || p.equals("mistral")
+                || p.equals("gemini") || p.equals("openai");
+    }
+
+    /** Полный URL запроса для провайдера. */
+    private static String endpointFor(String provider, String localUrl) {
+        String p = provider == null ? "ollama" : provider.toLowerCase();
+        if (p.equals("groq")) return "https://api.groq.com/openai/v1/chat/completions";
+        if (p.equals("openrouter")) return "https://openrouter.ai/api/v1/chat/completions";
+        if (p.equals("mistral")) return "https://api.mistral.ai/v1/chat/completions";
+        if (p.equals("gemini")) return "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
+        if (p.equals("openai")) return "https://api.openai.com/v1/chat/completions";
+        return (localUrl == null || localUrl.isEmpty() ? "http://127.0.0.1:11434" : localUrl) + "/api/chat";
+    }
+
+    /**
+     * Проверка связи: Ollama — GET /api/tags (60 с при недоступности / 5 мин при живой);
+     * облако с ключом — считаем доступным (ошибку увидим при первом запросе);
+     * облако без ключа — честно «нет ИИ».
+     */
+    public static void ensureProbed(final String provider, final String baseUrl, final String apiKey) {
+        if (busy) return;
+        if (isCloud(provider)) {
+            boolean ok = apiKey != null && !apiKey.isEmpty();
+            if (ok && !everOk) {
+                everOk = true;
+                JarvisMod.LOGGER.info("[vertexjarvis] ИИ-мозг подключён (облако: {})", provider);
+            }
+            if (!ok && everOk) {
+                everOk = false;
+                JarvisMod.LOGGER.warn("[vertexjarvis] провайдер {} задан, но aiKey пуст", provider);
+            }
+            available = ok;
+            lastError = ok ? "" : "нет API-ключа (aiKey)";
+            return;
+        }
+        if (baseUrl == null || baseUrl.isEmpty()) return;
         long now = System.currentTimeMillis();
         if (now - lastProbe < (available ? 300000L : 60000L)) return;
         lastProbe = now;
@@ -88,27 +131,41 @@ public final class JarvisAI {
         th.start();
     }
 
-    /** Спросить ИИ о ситуации (POST /api/chat). Ответ придёт асинхронно в pollReply(). */
-    public static void requestThought(final String baseUrl, final String model, final String situation) {
-        if (busy || !available || baseUrl == null || baseUrl.isEmpty()) return;
+    /** Спросить ИИ о ситуации. Ответ придёт асинхронно в pollReply().
+     *  Формат: Ollama — /api/chat с options; облако — OpenAI-совместимый chat/completions
+     *  с Authorization: Bearer (у Groq/OpenRouter/Mistral/Gemini/OpenAI он одинаковый). */
+    public static void requestThought(final String provider, final String baseUrl, final String model,
+                                      final String apiKey, final String situation) {
+        if (busy || !available) return;
+        final boolean cloud = isCloud(provider);
+        final String url = endpointFor(provider, baseUrl);
         busy = true;
         Thread th = new Thread("VertexJarvis-AI") {
             @Override
             public void run() {
                 try {
-                    String body = "{\"model\":\"" + jesc(model == null || model.isEmpty() ? "qwen2.5:0.5b" : model)
+                    String m = model == null || model.isEmpty()
+                            ? (cloud ? "llama-3.1-8b-instant" : "qwen2.5:0.5b") : model;
+                    String body = "{\"model\":\"" + jesc(m)
                             + "\",\"messages\":["
                             + "{\"role\":\"system\",\"content\":\"" + jesc(SYSTEM) + "\"},"
-                            + "{\"role\":\"user\",\"content\":\"" + jesc(situation) + "\"}],"
-                            + "\"stream\":false,"
-                            + "\"options\":{\"num_predict\":80,\"temperature\":0.7}}";
+                            + "{\"role\":\"user\",\"content\":\"" + jesc(situation) + "\"}],";
+                    if (cloud) {
+                        body = body + "\"max_tokens\":80,\"temperature\":0.7,\"stream\":false}";
+                    } else {
+                        body = body + "\"stream\":false,"
+                                + "\"options\":{\"num_predict\":80,\"temperature\":0.7}}";
+                    }
                     byte[] data = body.getBytes(StandardCharsets.UTF_8);
-                    HttpURLConnection c = (HttpURLConnection) new URL(baseUrl + "/api/chat").openConnection();
-                    c.setConnectTimeout(2000);
-                    c.setReadTimeout(120000); // слабый CPU: маленькая модель может думать подольше
+                    HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                    c.setConnectTimeout(cloud ? 5000 : 2000);
+                    c.setReadTimeout(cloud ? 45000 : 120000); // слабый CPU: локальной модели можно думать подольше
                     c.setRequestMethod("POST");
                     c.setDoOutput(true);
                     c.setRequestProperty("Content-Type", "application/json");
+                    if (cloud && apiKey != null && !apiKey.isEmpty()) {
+                        c.setRequestProperty("Authorization", "Bearer " + apiKey);
+                    }
                     try (OutputStream os = c.getOutputStream()) {
                         os.write(data);
                     }
@@ -116,7 +173,9 @@ public final class JarvisAI {
                     if (code != 200) {
                         readQuietly(code >= 400 ? c.getErrorStream() : c.getInputStream());
                         available = false;
-                        lastError = "chat HTTP " + code;
+                        everOk = false;
+                        lastError = "chat HTTP " + code + (code == 401 ? " (неверный API-ключ)"
+                                : code == 429 ? " (лимит запросов, позже повторю)" : "");
                         return;
                     }
                     String text;
@@ -147,15 +206,17 @@ public final class JarvisAI {
         th.start();
     }
 
-    /** Достаёт ПОСЛЕДНЕЕ поле "content" из JSON-ответа Ollama (ручной парсер, без зависимостей). */
+    /** Достаёт ПОСЛЕДНЕЕ поле "content" из JSON-ответа (Ollama и OpenAI-совместимые;
+     *  регэксп один — "reasoning_content" не матчится: перед content там нет кавычки). */
     private static String extractContent(String json) {
         if (json == null) return null;
-        int i = json.lastIndexOf("\"content\"");
-        if (i < 0) return null;
-        int a = json.indexOf('"', i + 9);
-        if (a < 0) return null;
+        Matcher mo = CONTENT.matcher(json);
+        String raw = null;
+        int s = -1, e = -1;
+        while (mo.find()) { raw = mo.group(1); s = mo.start(1); e = mo.end(1); }
+        if (raw == null) return null;
         StringBuilder sb = new StringBuilder(64);
-        for (int k = a + 1; k < json.length(); k++) {
+        for (int k = s; k < e; k++) {
             char ch = json.charAt(k);
             if (ch == '"') return sb.toString();
             if (ch == '\\') {

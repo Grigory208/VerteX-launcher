@@ -51,12 +51,14 @@ import java.util.List;
  *   память сессии: считает стычки (hurtTime field_6235, уже верифицирован),
  *   помнит последнюю угрозу — доклад J включает итоги.
  *
- * ИИ-МОЗГ 0.6.0 (как у модов Jarvis AI butler / ai-companion):
- *   если запущен локальный Ollama (по умолчанию qwen2.5:0.5b на 127.0.0.1:11434),
- *   Джарвис отправляет ему собранную им самим обстановку (здоровье, ночь, мобы,
- *   поверхность, память) и озвучивает ЕГО ответ; критичные реплики (здоровье,
- *   голод) всегда мгновенные по правилам — не ждут модель. Ollama не запущен —
- *   честно работают правила. Вся сеть в daemon-потоке, в кадре ноль затрат.
+ * ИИ-МОЗГ 0.7.0 (как у модов Jarvis AI butler / ai-companion):
+ *   два пути: локальный Ollama (qwen2.5:0.5b на 127.0.0.1:11434) ИЛИ облачный
+ *   провайдер (groq/openrouter/mistral/gemini/openai — все OpenAI-совместимые,
+ *   ключ в vertex-jarvis.json). Джарвис отправляет собранную им самим обстановку
+ *   (здоровье, ночь, мобы, поверхность, память) и озвучивает ответ модели;
+ *   критичные реплики (здоровье, голод) всегда мгновенные по правилам — не ждут
+ *   модель. Нет ни Ollama, ни ключа — честно работают правила. Вся сеть в
+ *   daemon-потоке, в кадре ноль затрат.
  */
 public final class JarvisHud {
     private JarvisHud() {}
@@ -133,7 +135,7 @@ public final class JarvisHud {
 
         // ИИ-мозг: зонд связи с Ollama (свой троттл) + готовые ответы из daemon-потока
         if (JarvisMod.CONFIG.aiEnabled == Boolean.TRUE) {
-            JarvisAI.ensureProbed(JarvisMod.CONFIG.aiUrl);
+            JarvisAI.ensureProbed(JarvisMod.CONFIG.aiProvider, JarvisMod.CONFIG.aiUrl, JarvisMod.CONFIG.aiKey);
             String ai = JarvisAI.pollReply();
             if (ai != null) {
                 lastThoughtSay = now;
@@ -300,7 +302,8 @@ public final class JarvisHud {
                 } else {
                     // ИИ-мозг: отдаём ЕМУ собранную самим Джарвисом обстановку —
                     // ответ придёт асинхронно в pollReply() (см. logic)
-                    JarvisAI.requestThought(JarvisMod.CONFIG.aiUrl, JarvisMod.CONFIG.aiModel,
+                    JarvisAI.requestThought(JarvisMod.CONFIG.aiProvider, JarvisMod.CONFIG.aiUrl,
+                            JarvisMod.CONFIG.aiModel, JarvisMod.CONFIG.aiKey,
                             "Ситуация игрока: здоровье " + hp + "/20, голод " + food + "/20, "
                                     + (night ? "ночь" : "день")
                                     + ", рядом чужих игроков: " + playersNear
@@ -355,7 +358,11 @@ public final class JarvisHud {
             if (playersNear + hostilesNear > 0)
                 env = " Вижу: " + playersNear + " игрок(ов), " + hostilesNear + " враждебных.";
             if (holdMode) env = env + " Режим: держусь позади.";
-            env = env + " Мозг: " + (JarvisAI.isAvailable() ? "ИИ (Ollama) активен." : "правила.");
+            String brain = JarvisAI.isAvailable()
+                    ? ("ollama".equalsIgnoreCase(String.valueOf(JarvisMod.CONFIG.aiProvider))
+                       ? "ИИ (Ollama) активен." : "ИИ (облако: " + JarvisMod.CONFIG.aiProvider + ") активен.")
+                    : "правила.";
+            env = env + " Мозг: " + brain;
             if (damageCount > 0)
                 env = env + " За сессию: " + damageCount + " "
                         + (damageCount % 10 == 1 && damageCount % 100 != 11 ? "стычка" : "стычек") + ".";

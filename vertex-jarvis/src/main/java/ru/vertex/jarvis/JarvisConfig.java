@@ -16,9 +16,11 @@ public final class JarvisConfig {
     public boolean voice = true;    // озвучка реплик (ванильный диктор)
     public boolean showOrb = true;  // шар виден (Ctrl+J переключает)
 
-    // ===== ИИ-мозг 0.6.0 (локальный Ollama; если не запущен — правила think 0.5.0) =====
+    // ===== ИИ-мозг 0.6.0+ (локальный Ollama; 0.7.0 — ещё и облако) =====
     public Boolean aiEnabled = Boolean.TRUE;          // пробовать LLM (Boolean, чтобы старые конфиги не отключали ИИ)
-    public String aiModel = "qwen2.5:0.5b";           // модель: ollama pull qwen2.5:0.5b (~400 МБ)
+    public String aiProvider = "ollama";              // ollama | groq | openrouter | mistral | gemini | openai
+    public String aiKey = "";                         // API-ключ облака (секрет! в файле на твоём ПК, никому не показывай)
+    public String aiModel = "qwen2.5:0.5b";           // ollama: ollama pull qwen2.5:0.5b (~400 МБ); облако — имя модели провайдера
     public String aiUrl = "http://127.0.0.1:11434";   // адрес локального Ollama
 
     private transient Path path;
@@ -36,6 +38,9 @@ public final class JarvisConfig {
                     // ИИ-поля: в старых конфигах их нет (Gson дал null/false) — аккуратно,
                     // чтобы апгрейд 0.5.0 → 0.6.0 не отключил мозг молча
                     this.aiEnabled = parsed.aiEnabled == null ? Boolean.TRUE : parsed.aiEnabled;
+                    this.aiProvider = parsed.aiProvider == null || parsed.aiProvider.isEmpty()
+                            ? "ollama" : parsed.aiProvider;
+                    this.aiKey = parsed.aiKey == null ? "" : parsed.aiKey;
                     this.aiModel = parsed.aiModel == null || parsed.aiModel.isEmpty()
                             ? "qwen2.5:0.5b" : parsed.aiModel;
                     this.aiUrl = parsed.aiUrl == null || parsed.aiUrl.isEmpty()
