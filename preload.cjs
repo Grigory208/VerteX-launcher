@@ -2,6 +2,9 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('electronAPI', {
   getHardwareInfo: () => ipcRenderer.invoke('get-hardware-info'),
+  jarvisChat: (messages) => ipcRenderer.invoke('jarvis-chat', messages),
+  jarvisScaffoldMod: (opts) => ipcRenderer.invoke('jarvis-scaffold-mod', opts),
+  jarvisSaveImage: (opts) => ipcRenderer.invoke('jarvis-save-image', opts),
   chooseGameFolder: () => ipcRenderer.invoke('choose-game-folder'),
   getLauncherSettings: () => ipcRenderer.invoke('get-launcher-settings'),
   saveLauncherSettings: (settings) => ipcRenderer.invoke('save-launcher-settings', settings),
@@ -20,6 +23,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   selectAndImportModpack: (args) => ipcRenderer.invoke('select-and-import-modpack', args),
   importFolderModpack: (args) => ipcRenderer.invoke('import-folder-modpack', args),
   applySkin: (args) => ipcRenderer.invoke('apply-skin', args),
+  readVcoreConfig: (args) => ipcRenderer.invoke('read-vcore-config', args),
+  writeVcoreConfig: (args) => ipcRenderer.invoke('write-vcore-config', args),
   getEditorStyles: () => ipcRenderer.invoke('get-editor-styles'),
   saveEditorStyles: (styles) => ipcRenderer.invoke('save-editor-styles', styles),
   getPendingDeepLink: () => ipcRenderer.invoke('get-pending-deep-link'),
