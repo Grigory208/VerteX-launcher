@@ -297,6 +297,13 @@ public final class JarvisHud {
                 thought = "Сэр, вас окружают. Советую отступить спиной к стене.";
             } else if (playersNear >= 4) {
                 thought = "Многолюдно, сэр. На всякий случай держусь позади вас.";
+            } else {
+                // 0.9.0 «чуйка» нейросети: явные правила молчат — спрашиваем JarvisNet
+                // (сеть с нуля, чистая математика, forward ~микросекунда, без аллокаций)
+                float d = JarvisNet.danger(hp, food, night, hostilesNear, playersNear, mc.player.hurtTime > 0);
+                if (d >= JarvisNet.INTUITION)
+                    thought = String.format("Сэр, чуйка: обстановка накаляется (опасность ~%d%%). Держу ухо востро.",
+                            Math.round(d * 100));
             }
             if (thought != null && now - lastThoughtSay > cd) {
                 lastThoughtSay = now;
@@ -366,6 +373,12 @@ public final class JarvisHud {
             if (playersNear + hostilesNear > 0)
                 env = " Вижу: " + playersNear + " игрок(ов), " + hostilesNear + " враждебных.";
             if (holdMode) env = env + " Режим: держусь позади.";
+            // 0.9.0: «чуйка» нейросети JarvisNet — оценка опасности обстановки 0..1
+            boolean night = false;
+            try { night = mc.world.isNight(); } catch (Throwable ignored) {
+            }
+            float gut = JarvisNet.danger(hp, food, night, hostilesNear, playersNear, mc.player.hurtTime > 0);
+            env = env + String.format(" Чуйка: %d%%.", Math.round(gut * 100));
             String brain = JarvisAI.isAvailable()
                     ? ("ollama".equalsIgnoreCase(String.valueOf(JarvisMod.CONFIG.aiProvider))
                        ? "ИИ (Ollama) активен." : "ИИ (облако: " + JarvisMod.CONFIG.aiProvider + ") активен.")
