@@ -40,6 +40,7 @@ public final class Config {
     public boolean critParticles = true; // кастомные частицы при ударе
     // ==== косметика ====
     public boolean pet = true;           // летающий предмет-питомец за курсором (как в Lunar)
+    public boolean bedGlow = true;       // 1.0.11: подсветка блоков защиты кровати (Бедварс)
 
     /** Сохранённые позиции панелей: id -> [x, y] в GUI-координатах. Нет записи — авто-позиция. */
     public Map<String, int[]> positions = new LinkedHashMap<>();
@@ -142,6 +143,8 @@ public final class Config {
                     if (parsed.accent != null) {
                         this.accent = parsed.accent;
                     }
+                    // 1.0.11: bedGlow — отдельное поле (не входит в IDS-тумблеры панелей)
+                    this.bedGlow = parsed.bedGlow;
                 }
             }
         } catch (Throwable t) {

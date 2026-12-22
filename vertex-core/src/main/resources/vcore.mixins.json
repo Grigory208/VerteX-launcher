@@ -3,7 +3,8 @@
   "package": "ru.vertex.vcore.mixin",
   "compatibilityLevel": "JAVA_21",
   "client": [
-    "InGameHudMixin"
+    "InGameHudMixin",
+    "BedCommandMixin"
   ],
   "injectors": {
     "defaultRequire": 0

@@ -32,7 +32,10 @@ public final class VcMenuScreen extends Screen {
     private static int menuSel = 0;
     private static int viewSel = 0; // выбранный виджет во вкладке «Вид»
     private static int jvSel = 0;   // выбранная строка настроек во вкладке «Джарвис» (1.0.8)
-    private static boolean prevUp, prevDown, prevLeft, prevRight, prevEnter, prevRShift, prevTab, prevLMB, prevMinus, prevPlus;
+    // 1.0.11: вкладка «Бедварс» — bwSel в текущем списке, bwTopic = открытая тема (-1 = список тем),
+    // bwView = открытый урок (0 = список уроков темы)
+    private static int bwSel = 0, bwTopic = -1, bwView = 0;
+    private static boolean prevUp, prevDown, prevLeft, prevRight, prevEnter, prevRShift, prevTab, prevLMB, prevMinus, prevPlus, prevBack;
 
     // зоны клика последнего кадра (вкладка «Вид»)
     private static int[] ctrlMinus, ctrlPlus, ctrlReset, ctrlScale, swatches;
@@ -52,6 +55,22 @@ public final class VcMenuScreen extends Screen {
     /** режим редактирования активен? (для HudRenderer.onHud) */
     static boolean isEditTab() {
         return menuTab == 2;
+    }
+
+    /** 1.0.11: индекс вкладки «Бедварс» (последняя). */
+    private static int bwIdx() {
+        return JarvisSettings.available() ? 4 : 3;
+    }
+
+    private static boolean isBwTab() {
+        return menuTab == bwIdx();
+    }
+
+    /** строк в текущем списке вкладки «Бедварс»; в режиме чтения — число строк урока. */
+    private static int bwListN() {
+        if (bwView > 0) return BedTutor.LESSONS[bwTopic][bwView - 1].length;
+        if (bwTopic >= 0) return BedTutor.LESSONS[bwTopic].length;
+        return 1 + BedTutor.TOPICS.length; // тумблер подсветки + темы
     }
 
     @Override
@@ -75,7 +94,13 @@ public final class VcMenuScreen extends Screen {
             boolean edit = menuTab == 2;
             boolean jv = JarvisSettings.available();
             boolean jvTab = jv && menuTab == 3;
-            int listN = view ? Config.VIEW_IDS.length : (edit ? 0 : (jvTab ? JarvisSettings.ROWS : Config.IDS.length));
+            boolean bwTab = isBwTab();
+            int listN;
+            if (view) listN = Config.VIEW_IDS.length;
+            else if (edit) listN = 0;
+            else if (jvTab) listN = JarvisSettings.ROWS;
+            else if (bwTab) listN = bwView > 0 ? bwListN() * 2 : bwListN(); // урок — во всю ширину
+            else listN = Config.IDS.length;
             int rows = Math.max(1, (listN + COLS - 1) / COLS);
 
             panelW = PAD + CELL_W + COL_GAP + CELL_W + PAD;
@@ -90,14 +115,15 @@ public final class VcMenuScreen extends Screen {
 
             HudRenderer.textC(ctx, tr, "VerteX HUD", panelX + panelW / 2, panelY + 6, acc);
 
-            // вкладки: Модули / Вид / Перемещ. / Джарвис (если VertexJarvis есть)
+            // вкладки: Модули / Вид / Перемещ. / [Джарвис] / Бедварс (1.0.11 — всегда)
             int tabY = panelY + HEADER_H;
-            int tabs = jv ? 4 : 3;
+            int tabs = jv ? 5 : 4;
             int tw = (CELL_W * 2 + COL_GAP - 4) / tabs;
             drawTab(ctx, tr, "Модули", panelX + PAD, tabY, tw, menuTab == 0);
             drawTab(ctx, tr, "Вид", panelX + PAD + tw + 2, tabY, tw, menuTab == 1);
             drawTab(ctx, tr, "Перемещ.", panelX + PAD + (tw + 2) * 2, tabY, tw, menuTab == 2);
             if (jv) drawTab(ctx, tr, "Джарвис", panelX + PAD + (tw + 2) * 3, tabY, tw, menuTab == 3);
+            drawTab(ctx, tr, "Бедварс", panelX + PAD + (tw + 2) * (jv ? 4 : 3), tabY, tw, bwTab);
 
             int gridTop = tabY + TAB_H;
 
@@ -110,6 +136,12 @@ public final class VcMenuScreen extends Screen {
                 // 1.0.8: настройки VertexJarvis (файл vertex-jarvis.json, мод сам подхватит)
                 drawJarvis(ctx, tr, gridTop, rows, mouseX, mouseY, acc);
                 HudRenderer.textC(ctx, tr, "ЛКМ/Enter — переключить · −/+ — меньше/больше · город — ЛКМ = поиск · Esc — закрыть",
+                        panelX + panelW / 2, panelY + panelH - 10, HudRenderer.C_DIM);
+            } else if (bwTab) {
+                // 1.0.11: самоучитель по бедварсу
+                drawBedwars(ctx, tr, gridTop, mouseX, mouseY, acc);
+                HudRenderer.textC(ctx, tr, bwView > 0 ? "Backspace — назад · Esc — закрыть"
+                                : "ЛКМ/Enter — открыть · Backspace — назад · Esc — закрыть",
                         panelX + panelW / 2, panelY + panelH - 10, HudRenderer.C_DIM);
             } else if (!view) {
                 drawModules(ctx, tr, mc, gridTop, rows, mouseX, mouseY);
@@ -252,7 +284,13 @@ public final class VcMenuScreen extends Screen {
         boolean edit = menuTab == 2;
         boolean jv = JarvisSettings.available();
         boolean jvTab = jv && menuTab == 3;
-        int n = view ? Config.VIEW_IDS.length : (edit ? 0 : (jvTab ? JarvisSettings.ROWS : Config.IDS.length));
+        boolean bwTab = isBwTab();
+        int n;
+        if (view) n = Config.VIEW_IDS.length;
+        else if (edit) n = 0;
+        else if (jvTab) n = JarvisSettings.ROWS;
+        else if (bwTab) n = bwView > 0 ? 0 : bwListN(); // в уроке стрелки не листают
+        else n = Config.IDS.length;
         int rows = (n + COLS - 1) / COLS;
 
         boolean up = GLFW.glfwGetKey(win, GLFW.GLFW_KEY_UP) == GLFW.GLFW_PRESS;
@@ -267,7 +305,14 @@ public final class VcMenuScreen extends Screen {
         boolean plus = GLFW.glfwGetKey(win, GLFW.GLFW_KEY_EQUAL) == GLFW.GLFW_PRESS
                 || GLFW.glfwGetKey(win, GLFW.GLFW_KEY_KP_ADD) == GLFW.GLFW_PRESS;
 
-        if (tab && !prevTab) menuTab = (menuTab + 1) % (jv ? 4 : 3);
+        if (tab && !prevTab) menuTab = (menuTab + 1) % (jv ? 5 : 4);
+        // 1.0.11: Backspace — назад по вкладке «Бедварс» (урок -> уроки -> темы)
+        boolean back = GLFW.glfwGetKey(win, GLFW.GLFW_KEY_BACKSPACE) == GLFW.GLFW_PRESS;
+        if (back && !prevBack && bwTab) {
+            if (bwView > 0) { bwView = 0; bwSel = 0; }
+            else { bwTopic = -1; bwSel = 0; }
+        }
+        prevBack = back;
         if (!edit) {
             if (up && !prevUp) moveSel(n, -1);
             if (down && !prevDown) moveSel(n, 1);
@@ -276,6 +321,7 @@ public final class VcMenuScreen extends Screen {
             if (enter && !prevEnter) {
                 if (view) cycleScale(1);
                 else if (jvTab) JarvisSettings.adjust(jvSel, 1);
+                else if (bwTab) bwEnter();
                 else HudRenderer.toggle(menuSel);
             }
         }
@@ -295,12 +341,13 @@ public final class VcMenuScreen extends Screen {
             double mx2 = HudRenderer.mouseX, my2 = HudRenderer.mouseY;
             // вкладки
             int tabY = panelY + HEADER_H;
-            int tw = (CELL_W * 2 + COL_GAP - 4) / (jv ? 4 : 3);
+            int tabs = jv ? 5 : 4;
+            int tw = (CELL_W * 2 + COL_GAP - 4) / tabs;
             if (my2 >= tabY && my2 < tabY + TAB_H) {
-                if (mx2 >= panelX + PAD && mx2 < panelX + PAD + tw) menuTab = 0;
-                else if (mx2 >= panelX + PAD + tw + 2 && mx2 < panelX + PAD + tw * 2 + 2) menuTab = 1;
-                else if (mx2 >= panelX + PAD + (tw + 2) * 2 && mx2 < panelX + PAD + (tw + 2) * 2 + tw) menuTab = 2;
-                else if (jv && mx2 >= panelX + PAD + (tw + 2) * 3 && mx2 < panelX + PAD + (tw + 2) * 3 + tw) menuTab = 3;
+                for (int i = 0; i < tabs; i++) {
+                    int zx = panelX + PAD + (tw + 2) * i;
+                    if (mx2 >= zx && mx2 < zx + tw) { menuTab = i; break; }
+                }
             }
             if (edit) {
                 // на вкладке «Перемещ.» клики по панели меню ничего не делают:
@@ -321,6 +368,8 @@ public final class VcMenuScreen extends Screen {
                 }
             } else if (jvTab) {
                 pickJarvisCell(mx2, my2, rows);
+            } else if (bwTab) {
+                pickBedwars(mx2, my2);
             } else {
                 pickModuleCell(mx2, my2, rows);
             }
@@ -333,9 +382,10 @@ public final class VcMenuScreen extends Screen {
     }
 
     private void moveSel(int n, int d) {
-        if (menuTab == 2) return; // на вкладке «Перемещ.» списка нет
+        if (menuTab == 2 || n <= 0) return; // на вкладке «Перемещ.» списка нет
         if (menuTab == 1) viewSel = (viewSel + n + d) % n;
-        else if (menuTab == 3) jvSel = (jvSel + n + d) % n;
+        else if (JarvisSettings.available() && menuTab == 3) jvSel = (jvSel + n + d) % n;
+        else if (isBwTab()) bwSel = (bwSel + n + d) % n;
         else menuSel = (menuSel + n + d) % n;
     }
 
@@ -362,6 +412,89 @@ public final class VcMenuScreen extends Screen {
                 viewSel = i;
                 return;
             }
+        }
+    }
+
+    /** 1.0.11: Enter/ЛКМ на вкладке «Бедварс». */
+    private void bwEnter() {
+        if (bwView > 0) { bwView = 0; bwSel = 0; return; }
+        if (bwTopic >= 0) {
+            if (bwSel >= 0 && bwSel < BedTutor.LESSONS[bwTopic].length) bwView = bwSel + 1;
+            return;
+        }
+        if (bwSel == 0) {
+            VertexCore.CONFIG.bedGlow = !VertexCore.CONFIG.bedGlow;
+            VertexCore.CONFIG.save();
+            return;
+        }
+        int t = bwSel - 1;
+        if (t >= 0 && t < BedTutor.TOPICS.length) { bwTopic = t; bwSel = 0; }
+    }
+
+    private void pickBedwars(double mx2, double my2) {
+        if (bwView > 0) return; // в уроке клики ничего не делают
+        int n = bwListN();
+        int rows = (n + COLS - 1) / COLS;
+        int top = panelY + HEADER_H + TAB_H;
+        for (int i = 0; i < n; i++) {
+            int cx = panelX + PAD + (i / rows) * (CELL_W + COL_GAP);
+            int cy = top + (i % rows) * ROW_H;
+            if (mx2 >= cx && mx2 < cx + CELL_W && my2 >= cy && my2 < cy + ROW_H) {
+                bwSel = i;
+                bwEnter();
+                return;
+            }
+        }
+    }
+
+    private void drawBedwars(DrawContext ctx, TextRenderer tr, int top, double mouseX, double mouseY, int acc) {
+        if (bwView > 0) {
+            // чтение урока: во всю ширину панели
+            String[] lines = BedTutor.LESSONS[bwTopic][bwView - 1];
+            int y = top;
+            HudRenderer.textL(ctx, tr, lines[0], panelX + PAD + 2, y + 3, acc);
+            y += ROW_H;
+            for (int i = 1; i < lines.length; i++, y += ROW_H) {
+                HudRenderer.textL(ctx, tr, lines[i], panelX + PAD + 6, y + 3,
+                        (i & 1) == 1 ? HudRenderer.C_TEXT : HudRenderer.C_DIM);
+            }
+            return;
+        }
+        boolean topicMode = bwTopic >= 0;
+        int n = bwListN();
+        int rows = (n + COLS - 1) / COLS;
+        for (int i = 0; i < n; i++) {
+            int col = i / rows, row = i % rows;
+            int cx = panelX + PAD + col * (CELL_W + COL_GAP);
+            int cy = top + row * ROW_H;
+            boolean sel = i == bwSel;
+            boolean hovered = mouseY >= cy && mouseY < cy + ROW_H - 1
+                    && mouseX >= cx && mouseX < cx + CELL_W;
+            if (sel) {
+                ctx.fill(cx, cy, cx + CELL_W, cy + ROW_H - 1, HudRenderer.C_HOVER);
+                ctx.fill(cx, cy, cx + 1, cy + ROW_H - 1, acc);
+            } else if (hovered) {
+                ctx.fill(cx, cy, cx + CELL_W, cy + ROW_H - 1, HudRenderer.C_HOVER);
+            }
+            String label, value;
+            boolean on = false;
+            if (!topicMode) {
+                if (i == 0) {
+                    label = "Подсветка кровати";
+                    on = VertexCore.CONFIG.bedGlow;
+                    value = on ? "ВКЛ" : "ВЫКЛ";
+                } else {
+                    label = i + ". " + BedTutor.TOPICS[i - 1];
+                    value = BedTutor.LESSONS[i - 1].length + " ур.";
+                }
+            } else {
+                label = (i + 1) + ". " + BedTutor.LESSONS[bwTopic][i][0];
+                value = "урок";
+            }
+            HudRenderer.textL(ctx, tr, label, cx + 5, cy + 3,
+                    (sel || hovered) ? HudRenderer.C_TEXT : HudRenderer.C_DIM);
+            HudRenderer.textR(ctx, tr, value, cx + CELL_W - 5, cy + 3,
+                    (sel || on) ? acc : 0xFF5A6472);
         }
     }
 

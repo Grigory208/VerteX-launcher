@@ -136,7 +136,11 @@ public final class HudRenderer {
             handleToggleSprint(mc);
             handleToggleSneak(mc);
             handleFullbright(mc);
+            // 1.0.11: подсветка кровати (Бедварс) — под панелями HUD
+            BedTutor.render(ctx, mc);
             renderGameplay(ctx, mc);
+            // скан мира — раз в 15 кадров, после рендера (даже при открытом меню)
+            BedTutor.update(mc);
         } catch (Throwable t) {
             logErr(t);
         }
