@@ -27,6 +27,12 @@ public final class JarvisConfig {
     public String aiCity = "";                        // 0.10.0: город для погоды в докладе (например "Москва"); пусто — без погоды
     public String aiRegion = "";                      // 0.12.5: область Украины игрока по-русски (например "Харьковская область"); пусто — тревоги выключены
     public Boolean aiAlerts = Boolean.TRUE;           // 0.12.5: модуль тревог UA (опрос ubilling.net.ua раз в 30 с, daemon-поток)
+    // ===== 0.12.6: настройки модели-предсказателя JarvisNet2 (крутятся из меню VertexCore) =====
+    public Boolean aiPredict = Boolean.TRUE;          // показывать «риск тревоги: N%» в докладе
+    public Integer aiPredictSay = 70;                 // % риска, при котором Джарвис сам предупреждает (не чаще раза в 10 мин)
+    public Double aiNight = 1.0;                      // чувствительность входа «ночь/час суток» (0…2)
+    public Double aiNear = 1.0;                       // чувствительность входа «тревожные соседи» (0…2)
+    public Double aiYellow = 1.0;                     // чувствительность входа «жёлтый уровень» (0…2)
 
     private transient Path path;
 
@@ -59,6 +65,13 @@ public final class JarvisConfig {
                     // 0.12.5: тревоги UA
                     this.aiRegion = parsed.aiRegion == null ? "" : parsed.aiRegion;
                     this.aiAlerts = parsed.aiAlerts == null ? Boolean.TRUE : parsed.aiAlerts;
+                    // 0.12.6: модель-предсказатель
+                    this.aiPredict = parsed.aiPredict == null ? Boolean.TRUE : parsed.aiPredict;
+                    this.aiPredictSay = (parsed.aiPredictSay == null || parsed.aiPredictSay < 50 || parsed.aiPredictSay > 95)
+                            ? 70 : parsed.aiPredictSay;
+                    this.aiNight = (parsed.aiNight == null || parsed.aiNight < 0 || parsed.aiNight > 2) ? 1.0 : parsed.aiNight;
+                    this.aiNear = (parsed.aiNear == null || parsed.aiNear < 0 || parsed.aiNear > 2) ? 1.0 : parsed.aiNear;
+                    this.aiYellow = (parsed.aiYellow == null || parsed.aiYellow < 0 || parsed.aiYellow > 2) ? 1.0 : parsed.aiYellow;
                 }
             }
         } catch (Throwable t) {

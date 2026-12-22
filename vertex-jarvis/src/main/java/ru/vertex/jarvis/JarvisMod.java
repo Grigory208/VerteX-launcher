@@ -18,6 +18,7 @@ public class JarvisMod implements ClientModInitializer {
         CONFIG.load();
         JarvisMemory.load(); // 0.12.0: постоянная память (заметки сэра + телеметрия)
         JarvisAlerts.start(); // 0.12.5: тревоги UA (сам проверит aiRegion/aiAlerts/язык)
+        JarvisConfigWatcher.start(); // 0.12.6: настройки из меню VertexCore подхватываются на лету
         LOGGER.info("[vertexjarvis] готов: J — доклад, /джарвис — вопрос.");
     }
 }

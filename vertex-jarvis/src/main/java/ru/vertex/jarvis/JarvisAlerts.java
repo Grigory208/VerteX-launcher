@@ -79,6 +79,7 @@ final class JarvisAlerts {
 
     // ---- состояние (poll-паттерн: рендер-поток только читает) ----
     private static volatile boolean started;
+    private static volatile boolean running;      // 0.12.6: живой перезапуск из вотчера конфига
     private static volatile boolean ready;
     private static volatile boolean apiOk;
     private static volatile int myIdx = -1;
@@ -89,26 +90,50 @@ final class JarvisAlerts {
     private static volatile String pressure = "";   // «напор»: стороны света
     private static volatile String event;   // one-shot событие для speak()
     private static boolean lastMy;          // только daemon-поток
+    private static long lastForecast;       // 0.12.6: антидребезг прогноза (раз в 10 мин)
 
     /** Запуск из JarvisMod.onInitializeClient. Сам проверяет конфиг и язык. */
     static void start() {
-        if (started) return;
-        if (JarvisMod.CONFIG.aiAlerts != Boolean.TRUE) return;
+        restartIfNeeded();
+    }
+
+    /** 0.12.6: живое применение настроек из меню VertexCore (файл vertex-jarvis.json переписан).
+     *  Если область/выключатель не поменялись — ничего не делает. */
+    static synchronized void restartIfNeeded() {
+        if (JarvisMod.CONFIG.aiAlerts != Boolean.TRUE) {
+            stopLoop();
+            return;
+        }
         String reg = JarvisMod.CONFIG.aiRegion;
-        if (reg == null || reg.trim().isEmpty()) return;
+        if (reg == null || reg.trim().isEmpty()) {
+            stopLoop();
+            return;
+        }
         // анализатор языка: только русская система (язык ОС, не настройка игры)
-        if (!"ru".equals(Locale.getDefault().getLanguage())) return;
+        if (!"ru".equals(Locale.getDefault().getLanguage())) {
+            stopLoop();
+            return;
+        }
         int idx = resolveRegion(reg);
         if (idx < 0) {
+            stopLoop();
             JarvisMod.LOGGER.warn("[vertexjarvis] область '{}' не нашёл в списке тревог UA — модуль тревог выключен", reg);
             return;
         }
+        if (started && idx == myIdx && running) return; // без изменений
         myIdx = idx;
         started = true;
+        running = true;
         Thread t = new Thread(JarvisAlerts::loop, "vertexjarvis-alerts");
         t.setDaemon(true);
         t.start();
         JarvisMod.LOGGER.info("[vertexjarvis] тревоги UA: моя область — {} (опрос 1 раз в 30 с).", REGIONS[idx][1]);
+    }
+
+    private static void stopLoop() {
+        running = false;
+        started = false;
+        ready = false;
     }
 
     /** Одноразовое событие (объявление/отбой тревоги в моей области) или null. */
@@ -128,7 +153,10 @@ final class JarvisAlerts {
                 .append(", рядом: ").append(near);
         if (pressure.isEmpty()) sb.append(", напор: нет явного");
         else sb.append(", напор: ").append(pressure);
-        sb.append(", риск тревоги: ").append(Math.round(riskNow() * 100)).append("%.");
+        // 0.12.6: прогноз риска — можно выключить (aiPredict)
+        if (JarvisMod.CONFIG.aiPredict == Boolean.TRUE)
+            sb.append(", риск тревоги: ").append(Math.round(riskNow() * 100)).append("%.");
+        else sb.append(".");
         return sb.toString();
     }
 
@@ -137,7 +165,11 @@ final class JarvisAlerts {
         double w = 0.5 + 0.5 * Math.cos(2 * Math.PI * (h - 1.5) / 24.0);
         if (w < 0) w = 0;
         w = Math.pow(w, 1.3);
-        return JarvisNet2.risk((float) w, total, near, myYellow);
+        // 0.12.6: чувствительность входов из настроек (0…2, умножаем входы сети)
+        double nm = JarvisMod.CONFIG.aiNight == null ? 1.0 : JarvisMod.CONFIG.aiNight;
+        double rm = JarvisMod.CONFIG.aiNear == null ? 1.0 : JarvisMod.CONFIG.aiNear;
+        double ym = JarvisMod.CONFIG.aiYellow == null ? 1.0 : JarvisMod.CONFIG.aiYellow;
+        return JarvisNet2.risk((float) (w * nm), total, (float) (near * rm), (float) (myYellow * ym));
     }
 
     // ================= daemon-цикл =================
@@ -148,7 +180,7 @@ final class JarvisAlerts {
         } catch (InterruptedException ignored) {
             return;
         }
-        while (true) {
+        while (running) {
             poll();
             try {
                 Thread.sleep(POLL_MS);
@@ -240,6 +272,19 @@ final class JarvisAlerts {
             pressure = pr.toString();
             apiOk = true;
             ready = true;
+
+            // 0.12.6: предупреждение по прогнозу JarvisNet2 (порог из настроек, не чаще раза в 10 мин)
+            if (JarvisMod.CONFIG.aiPredict == Boolean.TRUE && !myNow) {
+                int pct = Math.round(riskNow() * 100);
+                int say = JarvisMod.CONFIG.aiPredictSay == null ? 70 : JarvisMod.CONFIG.aiPredictSay;
+                long nowMs = System.currentTimeMillis();
+                if (pct >= say && nowMs - lastForecast > 600000) {
+                    lastForecast = nowMs;
+                    event = Math.random() < 0.5
+                            ? "Сэр, прогноз: риск тревоги " + pct + "%. Возможно, скоро объявят — держись готовым."
+                            : "Сэр, анализатор нервничает: риск " + pct + "%. Крипова — будь наготове, сэр!";
+                }
+            }
         } catch (Throwable t) {
             apiOk = false;
             JarvisMod.LOGGER.warn("[vertexjarvis] тревоги UA не прочитаны: {}", t.toString());

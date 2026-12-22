@@ -28,9 +28,10 @@ public final class VcMenuScreen extends Screen {
     // геометрия панели последнего кадра — нужна HudRenderer.insideMenu (исключение drag по панели меню)
     private static int panelX, panelY, panelW, panelH;
 
-    private static int menuTab = 0; // 0 = Модули, 1 = Вид
+    private static int menuTab = 0; // 0 = Модули, 1 = Вид, 2 = Перемещ., 3 = Джарвис (только если VertexJarvis есть)
     private static int menuSel = 0;
     private static int viewSel = 0; // выбранный виджет во вкладке «Вид»
+    private static int jvSel = 0;   // выбранная строка настроек во вкладке «Джарвис» (1.0.8)
     private static boolean prevUp, prevDown, prevLeft, prevRight, prevEnter, prevRShift, prevTab, prevLMB, prevMinus, prevPlus;
 
     // зоны клика последнего кадра (вкладка «Вид»)
@@ -39,6 +40,8 @@ public final class VcMenuScreen extends Screen {
 
     public VcMenuScreen() {
         super(Text.literal("VerteX HUD"));
+        // 1.0.8: свежий срез vertex-jarvis.json при каждом открытии меню
+        if (JarvisSettings.available()) JarvisSettings.reload();
     }
 
     /** курсор внутри панели меню (для HudRenderer: не начинать drag поверх меню). */
@@ -70,7 +73,9 @@ public final class VcMenuScreen extends Screen {
 
             boolean view = menuTab == 1;
             boolean edit = menuTab == 2;
-            int listN = view ? Config.VIEW_IDS.length : (edit ? 0 : Config.IDS.length);
+            boolean jv = JarvisSettings.available();
+            boolean jvTab = jv && menuTab == 3;
+            int listN = view ? Config.VIEW_IDS.length : (edit ? 0 : (jvTab ? JarvisSettings.ROWS : Config.IDS.length));
             int rows = Math.max(1, (listN + COLS - 1) / COLS);
 
             panelW = PAD + CELL_W + COL_GAP + CELL_W + PAD;
@@ -85,12 +90,14 @@ public final class VcMenuScreen extends Screen {
 
             HudRenderer.textC(ctx, tr, "VerteX HUD", panelX + panelW / 2, panelY + 6, acc);
 
-            // вкладки: Модули / Вид / Перемещ. (режим редактирования, как в CM)
+            // вкладки: Модули / Вид / Перемещ. / Джарвис (если VertexJarvis есть)
             int tabY = panelY + HEADER_H;
-            int tw = (CELL_W * 2 + COL_GAP - 4) / 3;
+            int tabs = jv ? 4 : 3;
+            int tw = (CELL_W * 2 + COL_GAP - 4) / tabs;
             drawTab(ctx, tr, "Модули", panelX + PAD, tabY, tw, menuTab == 0);
             drawTab(ctx, tr, "Вид", panelX + PAD + tw + 2, tabY, tw, menuTab == 1);
             drawTab(ctx, tr, "Перемещ.", panelX + PAD + (tw + 2) * 2, tabY, tw, menuTab == 2);
+            if (jv) drawTab(ctx, tr, "Джарвис", panelX + PAD + (tw + 2) * 3, tabY, tw, menuTab == 3);
 
             int gridTop = tabY + TAB_H;
 
@@ -98,6 +105,11 @@ public final class VcMenuScreen extends Screen {
                 // панели ПОВЕРХ меню — видны целиком, их можно таскать мышкой (как в CM)
                 HudRenderer.renderGameplay(ctx, mc);
                 HudRenderer.textC(ctx, tr, "ТАЩИ ПАНЕЛИ МЫШКОЙ ПО ЭКРАНУ · Esc — готово",
+                        panelX + panelW / 2, panelY + panelH - 10, HudRenderer.C_DIM);
+            } else if (jvTab) {
+                // 1.0.8: настройки VertexJarvis (файл vertex-jarvis.json, мод сам подхватит)
+                drawJarvis(ctx, tr, gridTop, rows, mouseX, mouseY, acc);
+                HudRenderer.textC(ctx, tr, "ЛКМ/Enter — переключить · −/+ — меньше/больше · действует на лету · Esc — закрыть",
                         panelX + panelW / 2, panelY + panelH - 10, HudRenderer.C_DIM);
             } else if (!view) {
                 drawModules(ctx, tr, mc, gridTop, rows, mouseX, mouseY);
@@ -112,6 +124,29 @@ public final class VcMenuScreen extends Screen {
             pollInput(mc);
         } catch (Throwable t) {
             HudRenderer.logErr(t);
+        }
+    }
+
+    /** 1.0.8: сетка настроек VertexJarvis — как «Модули», но справа значение. */
+    private void drawJarvis(DrawContext ctx, TextRenderer tr,
+                            int top, int rows, double mouseX, double mouseY, int acc) {
+        for (int i = 0; i < JarvisSettings.ROWS; i++) {
+            int col = i / rows, row = i % rows;
+            int cx = panelX + PAD + col * (CELL_W + COL_GAP);
+            int cy = top + row * ROW_H;
+            boolean sel = i == jvSel;
+            boolean hovered = mouseY >= cy && mouseY < cy + ROW_H - 1
+                    && mouseX >= cx && mouseX < cx + CELL_W;
+            if (sel) {
+                ctx.fill(cx, cy, cx + CELL_W, cy + ROW_H - 1, HudRenderer.C_HOVER);
+                ctx.fill(cx, cy, cx + 1, cy + ROW_H - 1, acc);
+            } else if (hovered) {
+                ctx.fill(cx, cy, cx + CELL_W, cy + ROW_H - 1, HudRenderer.C_HOVER);
+            }
+            HudRenderer.textL(ctx, tr, JarvisSettings.label(i), cx + 5, cy + 3,
+                    (sel || hovered) ? HudRenderer.C_TEXT : HudRenderer.C_DIM);
+            HudRenderer.textR(ctx, tr, JarvisSettings.valueText(i), cx + CELL_W - 5, cy + 3,
+                    sel ? acc : HudRenderer.C_TEXT);
         }
     }
 
@@ -215,7 +250,9 @@ public final class VcMenuScreen extends Screen {
         long win = mc.getWindow().getHandle();
         boolean view = menuTab == 1;
         boolean edit = menuTab == 2;
-        int n = view ? Config.VIEW_IDS.length : (edit ? 0 : Config.IDS.length);
+        boolean jv = JarvisSettings.available();
+        boolean jvTab = jv && menuTab == 3;
+        int n = view ? Config.VIEW_IDS.length : (edit ? 0 : (jvTab ? JarvisSettings.ROWS : Config.IDS.length));
         int rows = (n + COLS - 1) / COLS;
 
         boolean up = GLFW.glfwGetKey(win, GLFW.GLFW_KEY_UP) == GLFW.GLFW_PRESS;
@@ -230,7 +267,7 @@ public final class VcMenuScreen extends Screen {
         boolean plus = GLFW.glfwGetKey(win, GLFW.GLFW_KEY_EQUAL) == GLFW.GLFW_PRESS
                 || GLFW.glfwGetKey(win, GLFW.GLFW_KEY_KP_ADD) == GLFW.GLFW_PRESS;
 
-        if (tab && !prevTab) menuTab = (menuTab + 1) % 3;
+        if (tab && !prevTab) menuTab = (menuTab + 1) % (jv ? 4 : 3);
         if (!edit) {
             if (up && !prevUp) moveSel(n, -1);
             if (down && !prevDown) moveSel(n, 1);
@@ -238,12 +275,17 @@ public final class VcMenuScreen extends Screen {
             if (right && !prevRight) moveSel(n, rows);
             if (enter && !prevEnter) {
                 if (view) cycleScale(1);
+                else if (jvTab) JarvisSettings.adjust(jvSel, 1);
                 else HudRenderer.toggle(menuSel);
             }
         }
         if (view) {
             if (minus && !prevMinus) cycleScale(-1);
             if (plus && !prevPlus) cycleScale(1);
+        } else if (jvTab) {
+            // 1.0.8: числовые строки — меньше/больше, остальные — тоже переключение
+            if (minus && !prevMinus) JarvisSettings.adjust(jvSel, -1);
+            if (plus && !prevPlus) JarvisSettings.adjust(jvSel, 1);
         }
         prevUp = up; prevDown = down; prevLeft = left; prevRight = right; prevEnter = enter;
         prevTab = tab; prevMinus = minus; prevPlus = plus;
@@ -253,11 +295,12 @@ public final class VcMenuScreen extends Screen {
             double mx2 = HudRenderer.mouseX, my2 = HudRenderer.mouseY;
             // вкладки
             int tabY = panelY + HEADER_H;
-            int tw = (CELL_W * 2 + COL_GAP - 4) / 3;
+            int tw = (CELL_W * 2 + COL_GAP - 4) / (jv ? 4 : 3);
             if (my2 >= tabY && my2 < tabY + TAB_H) {
                 if (mx2 >= panelX + PAD && mx2 < panelX + PAD + tw) menuTab = 0;
                 else if (mx2 >= panelX + PAD + tw + 2 && mx2 < panelX + PAD + tw * 2 + 2) menuTab = 1;
                 else if (mx2 >= panelX + PAD + (tw + 2) * 2 && mx2 < panelX + PAD + (tw + 2) * 2 + tw) menuTab = 2;
+                else if (jv && mx2 >= panelX + PAD + (tw + 2) * 3 && mx2 < panelX + PAD + (tw + 2) * 3 + tw) menuTab = 3;
             }
             if (edit) {
                 // на вкладке «Перемещ.» клики по панели меню ничего не делают:
@@ -276,6 +319,8 @@ public final class VcMenuScreen extends Screen {
                 } else {
                     pickViewCell(mx2, my2, rows);
                 }
+            } else if (jvTab) {
+                pickJarvisCell(mx2, my2, rows);
             } else {
                 pickModuleCell(mx2, my2, rows);
             }
@@ -290,6 +335,7 @@ public final class VcMenuScreen extends Screen {
     private void moveSel(int n, int d) {
         if (menuTab == 2) return; // на вкладке «Перемещ.» списка нет
         if (menuTab == 1) viewSel = (viewSel + n + d) % n;
+        else if (menuTab == 3) jvSel = (jvSel + n + d) % n;
         else menuSel = (menuSel + n + d) % n;
     }
 
@@ -314,6 +360,20 @@ public final class VcMenuScreen extends Screen {
             int cy = top + (i % rows) * ROW_H;
             if (mx2 >= cx && mx2 < cx + CELL_W && my2 >= cy && my2 < cy + ROW_H) {
                 viewSel = i;
+                return;
+            }
+        }
+    }
+
+    /** 1.0.8: клик по строке настроек Джарвиса — выбрать и переключить. */
+    private void pickJarvisCell(double mx2, double my2, int rows) {
+        int top = panelY + HEADER_H + TAB_H;
+        for (int i = 0; i < JarvisSettings.ROWS; i++) {
+            int cx = panelX + PAD + (i / rows) * (CELL_W + COL_GAP);
+            int cy = top + (i % rows) * ROW_H;
+            if (mx2 >= cx && mx2 < cx + CELL_W && my2 >= cy && my2 < cy + ROW_H) {
+                jvSel = i;
+                JarvisSettings.adjust(i, 1);
                 return;
             }
         }
