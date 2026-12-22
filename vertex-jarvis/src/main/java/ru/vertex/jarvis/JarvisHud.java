@@ -42,7 +42,7 @@ import java.util.List;
  *   >=2 врагов или >=2 чужих игроков → holdMode: шар отступает на 6 блоков за спину,
  *   реактор краснеет; тишина 8 с → возвращается к плечу;
  *   голос игрока — VoiceMonitor (javax.sound.sampled, RMS): реактор оживает,
- *   катушки ускоряются, после паузы — «Слушаю вас, сэр».
+ *   катушки ускоряются, после паузы — «Слушаю вас,».
  *
  * МЫШЛЕНИЕ 0.5.0 (память + приоритеты + советы):
  *   думает каждые 2 с — оценивает ситуацию по важности (здоровье → голод →
@@ -129,9 +129,9 @@ public final class JarvisHud {
         if (!greeted) {
             greeted = true;
             speak(mc, pick(
-                    "К вашим услугам, сэр. J — доклад, Шифт+J — режим, Контрол+Шифт+J — снимок, /джарвис — вопрос.",
-                    "Джарвис на связи, сэр. Справка: J — доклад, Шифт+J — режим, Контрол+Шифт+J — снимок, /джарвис — вопрос.",
-                    "Все системы в норме, сэр. J — доклад, Шифт+J — режим, Контрол+Шифт+J — снимок, /джарвис — вопрос."));
+                    "Готов к работе. J — доклад, Шифт+J — режим, Контрол+Шифт+J — снимок, /джарвис — вопрос.",
+                    "Джарвис на связи. Справка: J — доклад, Шифт+J — режим, Контрол+Шифт+J — снимок, /джарвис — вопрос.",
+                    "Все системы в норме. J — доклад, Шифт+J — режим, Контрол+Шифт+J — снимок, /джарвис — вопрос."));
         }
 
         VoiceMonitor.start(); // микрофон (чистая Java; при недоступности — строка в лог, остальное работает)
@@ -171,8 +171,8 @@ public final class JarvisHud {
                         if (d < best) { best = d; closest = e; }
                     }
                     int sec = Math.max(0, (int) Math.ceil(closest.getFuse() / 20f));
-                    speak(mc, pick("Сэр, рядом заряд! Детонация через ", "Обнаружена взрывчатка, сэр! До взрыва ",
-                            "Сэр, ТНТ! Уходить надо — ") + sec + " " + plural(sec) + "!");
+                    speak(mc, pick("Рядом заряд! Детонация через ", "Обнаружена взрывчатка! До взрыва ",
+                            "ТНТ! Уходить надо — ") + sec + " " + plural(sec) + "!");
                 }
                 tntNear = danger;
             } catch (Throwable ignored) {
@@ -208,18 +208,18 @@ public final class JarvisHud {
                 holdMode = true;
                 safeSince = 0;
                 if (now - lastSay > 4000)
-                    speak(mc, pick("Сэр, фиксирую угрозу: рядом ", "К нам сближаются, сэр: ", "Внимание, сэр, рядом ")
+                    speak(mc, pick("Фиксирую угрозу: рядом ", "К нам сближаются: ", "Внимание, рядом ")
                             + (hostilesNear + playersNear)
-                            + pick(" враждебных/игроков. Держусь позади вас.", " — занимаю позицию позади.", " целей. Прикрываю со спины."));
+                            + pick(" враждебных/игроков. Держусь позади.", " — занимаю позицию позади.", " целей. Прикрываю со спины."));
             } else if (!danger && holdMode) {
                 if (safeSince == 0) safeSince = now;
                 else if (now - safeSince > 8000) {
                     holdMode = false;
                     safeSince = 0;
                     if (now - lastSay > 4000) speak(mc, pick(
-                            "Угроза миновала, сэр. Возвращаюсь к плечу.",
-                            "Всё чисто, сэр. Возвращаюсь на позицию.",
-                            "Опасность прошла, сэр. Я рядом."));
+                            "Угроза миновала. Возвращаюсь к плечу.",
+                            "Всё чисто. Возвращаюсь на позицию.",
+                            "Опасность прошла. Я рядом."));
                 }
             }
             // поверхность под ногами: по цвету на карте (MapColor) — дёшево и версия-иммунно
@@ -228,7 +228,7 @@ public final class JarvisHud {
             String terr = classify(mcol);
             if (terr != null && !terr.equals(terrain) && now - lastTerrainSay > 25000 && now - lastSay > 8000) {
                 lastTerrainSay = now;
-                speak(mc, pick("Сэр, наблюдение: вокруг ", "Кстати, сэр: местность — ", "Докладываю, сэр: вокруг ")
+                speak(mc, pick("Наблюдение: вокруг ", "Кстати: местность — ", "Докладываю: вокруг ")
                         + terr + "."
                         + (playersNear + hostilesNear > 0
                            ? " Рядом: " + playersNear + " игрок(ов), " + hostilesNear + " враждебных." : ""));
@@ -254,7 +254,7 @@ public final class JarvisHud {
 
     // ================= мозг 0.4.0: голос игрока =================
     /** Реакция на голос (громкость микрофона, НЕ распознавание слов): после паузы > 4 с
-     *  Джарвис «просыпается» — «Слушаю вас, сэр» (не чаще раза в 45 с). */
+     *  Джарвис «просыпается» — «Слушаю вас,» (не чаще раза в 45 с). */
     private static void watchVoice(MinecraftClient mc, long now) {
         try {
             if (!VoiceMonitor.isAvailable()) return;
@@ -265,7 +265,7 @@ public final class JarvisHud {
                     && now - speechStartedAt < 20000
                     && now - lastVoiceGreet > 45000 && now - lastSay > 3000) {
                 lastVoiceGreet = now;
-                speak(mc, pick("Слушаю вас, сэр.", "Да, сэр?", "Я весь внимание, сэр."));
+                speak(mc, pick("Слушаю.", "Да?", "Я весь внимание."));
             }
             prevSpeaking = speaking;
         } catch (Throwable ignored) {
@@ -298,36 +298,36 @@ public final class JarvisHud {
             long cd = JarvisAI.isAvailable() ? Math.max(75000, every * 1000L) : 60000;
             if (hp <= 6) {
                 thought = pick(
-                        "Сэр, здоровье критическое. Советую отступить и лечиться.",
-                        "Сэр, вы на волоске! Отступайте и лечитесь немедленно!",
-                        "Здоровье в красной зоне, сэр. Рекомендую укрытие и зелье.");
+                        "Здоровье критическое. Советую отступить и лечиться.",
+                        "Ты на волоске! Отступай и лечитесь немедленно!",
+                        "Здоровье в красной зоне. Рекомендую укрытие и зелье.");
                 cd = 15000;
                 critical = true;
             } else if (food <= 4) {
                 thought = pick(
-                        "Сэр, голод критический: регенерация стоит. Перекусите.",
-                        "Сэр, вы голодаете — без еды здоровье не восстановить.",
-                        "Пора перекусить, сэр. Голод блокирует регенерацию.");
+                        "Голод критический: регенерация стоит. Перекуси.",
+                        "Ты голодаешь — без еды здоровье не восстановить.",
+                        "Пора перекусить. Голод блокирует регенерацию.");
                 cd = 20000;
                 critical = true;
             } else if (night && hostilesNear > 0) {
-                thought = "Ночь, сэр, и рядом враждебные. Советую держаться света.";
+                thought = "Ночь, и рядом враждебные. Советую держаться света.";
             } else if (hostilesNear >= 3) {
                 thought = pick(
-                        "Сэр, вас окружают. Советую отступить спиной к стене.",
-                        "Сэр, кольцо сжимается! Стена за спиной — ваш друг.",
-                        "Окружение, сэр. Ищите узкий проход — отступайте к стене.");
+                        "Тебя окружают. Советую отступить спиной к стене.",
+                        "Кольцо сжимается! Стена за спиной — твой друг.",
+                        "Окружение. Ищи узкий проход — отступай к стене.");
             } else if (playersNear >= 4) {
-                thought = "Многолюдно, сэр. На всякий случай держусь позади вас.";
+                thought = "Многолюдно тут. На всякий случай держусь позади.";
             } else {
                 // 0.9.0 «чуйка» нейросети: явные правила молчат — спрашиваем JarvisNet
                 // (сеть с нуля, чистая математика, forward ~микросекунда, без аллокаций)
                 float d = JarvisNet.danger(hp, food, night, hostilesNear, playersNear, mc.player.hurtTime > 0);
                 if (d >= JarvisNet.INTUITION)
                     thought = String.format(pick(
-                            "Сэр, чуйка: обстановка накаляется (опасность ~%d%%). Держу ухо востро.",
-                            "Сэр, чуйка подсказывает: опасность ~%d%%. Не спускаю с них глаз.",
-                            "Интуиция, сэр: опасность ~%d%%. Держусь наготове."),
+                            "Чуйка: обстановка накаляется (опасность ~%d%%). Держу ухо востро.",
+                            "Чуйка подсказывает: опасность ~%d%%. Не спускаю с них глаз.",
+                            "Интуиция: опасность ~%d%%. Держусь наготове."),
                             Math.round(d * 100));
             }
             if (thought != null && now - lastThoughtSay > cd) {
@@ -352,8 +352,8 @@ public final class JarvisHud {
                                     + ", поверхность: " + (terrain == null ? "неизвестна" : terrain)
                                     + (holdMode ? ", режим: держусь позади от угрозы" : "")
                                     + (damageCount > 0 ? ", стычек за сессию: " + damageCount : "")
-                                    // 0.12.0: постоянная память (OpenJarvis-style) — ИИ «помнит» сэра
-                                    + (JarvisMemory.notesForAI().isEmpty() ? "" : ". Память о сэре: " + JarvisMemory.notesForAI())
+                                    // 0.12.0: постоянная память (OpenJarvis-style) — ИИ «помнит» игрока
+                                    + (JarvisMemory.notesForAI().isEmpty() ? "" : ". Память: " + JarvisMemory.notesForAI())
                                     + ". Дай короткую реплику-совет по обстановке.");
                 }
             }
@@ -361,7 +361,7 @@ public final class JarvisHud {
         }
     }
 
-    // ================= /джарвис — прямой вопрос сэра (0.11.0; память 0.12.0) =================
+    // ================= /джарвис — прямой вопрос игрока (0.11.0; память 0.12.0) =================
     /** Начало сессии (для сводки). */
     private static final long sessionStartAt = System.currentTimeMillis();
 
@@ -372,27 +372,27 @@ public final class JarvisHud {
         try {
             MinecraftClient mc = MinecraftClient.getInstance();
             if (question.isEmpty()) {
-                speak(mc, "Команды, сэр: /джарвис <вопрос>, /джарвис запомни <текст> — в постоянную память, /джарвис память, /джарвис сводка, /джарвис забудь всё.");
+                speak(mc, "Команды: /джарвис <вопрос>, /джарвис запомни <текст> — в постоянную память, /джарвис память, /джарвис сводка, /джарвис забудь всё.");
                 return;
             }
             String lower = question.toLowerCase();
-            // ---- память (OpenJarvis-style: помнит сэра между сессиями) ----
+            // ---- память (OpenJarvis-style: помнит игрока между сессиями) ----
             if (lower.startsWith("запомни")) {
                 String note = question.substring(7).trim();
                 String saved = JarvisMemory.addNote(note);
-                speak(mc, saved == null ? "Сэр, что именно запомнить?"
-                        : "Запомнил, сэр: " + saved + ".");
+                speak(mc, saved == null ? "Что именно запомнить?"
+                        : "Запомнил: " + saved + ".");
                 return;
             }
             if (lower.startsWith("память")) {
                 String notes = JarvisMemory.recentNotes(3);
-                speak(mc, notes.isEmpty() ? "Память пуста, сэр. Скажите: /джарвис запомни …"
-                        : "В памяти, сэр: " + notes + ".");
+                speak(mc, notes.isEmpty() ? "Память пуста. Скажите: /джарвис запомни …"
+                        : "В памяти: " + notes + ".");
                 return;
             }
             if (lower.startsWith("забудь")) {
                 JarvisMemory.forgetAll();
-                speak(mc, "Память очищена, сэр.");
+                speak(mc, "Память очищена.");
                 return;
             }
             // ---- сводка сессии (аналог morning digest, локально, 0 нагрузки) ----
@@ -402,7 +402,7 @@ public final class JarvisHud {
                         (int) Math.ceil(mc.player.getHealth()),
                         mc.player.getHungerManager().getFoodLevel(), false,
                         hostilesNear, playersNear, mc.player.hurtTime > 0) * 100));
-                speak(mc, "Сводка, сэр: сессия " + min + " " + (min % 10 == 1 && min % 100 != 11 ? "минута" : "минут")
+                speak(mc, "Сводка: сессия " + min + " " + (min % 10 == 1 && min % 100 != 11 ? "минута" : "минут")
                         + ", стычек за сессию: " + damageCount
                         + ", мыслей ИИ всего: " + JarvisMemory.thoughtCount()
                         + ", сессий я помню: " + JarvisMemory.sessionCount()
@@ -414,10 +414,10 @@ public final class JarvisHud {
             boolean ok = JarvisMod.CONFIG.aiEnabled == Boolean.TRUE
                     && JarvisAI.ask(JarvisMod.CONFIG.aiProvider, JarvisMod.CONFIG.aiUrl,
                             JarvisMod.CONFIG.aiModel, JarvisMod.CONFIG.aiKey, question);
-            speak(mc, ok ? pick("Принято, сэр. Думаю...", "Секундочку, сэр...", "Обдумываю, сэр.")
-                    : pick("Сэр, мозг занят или недоступен (KoboldCpp/Ollama/облако). Повторите позже.",
-                           "Сэр, ИИ-мозг молчит — запущен ли KoboldCpp или Ollama? Повторите позже.",
-                           "Без мозга никак, сэр. Проверьте локальный ИИ и повторите."));
+            speak(mc, ok ? pick("Принято. Думаю...", "Секундочку...", "Обдумываю.")
+                    : pick("Мозг занят или недоступен (KoboldCpp/Ollama/облако). Повтори позже.",
+                           "ИИ-мозг молчит — запущен ли KoboldCpp или Ollama? Повтори позже.",
+                           "Без мозга никак. Проверь локальный ИИ и повторите."));
         } catch (Throwable ignored) {
         }
     }
@@ -445,8 +445,8 @@ public final class JarvisHud {
             JarvisConfig cfg = JarvisMod.CONFIG;
             cfg.showOrb = !cfg.showOrb;
             cfg.save();
-            speak(mc, cfg.showOrb ? pick("Шар возвращается, сэр.", "Возвращаюсь на плечо, сэр.")
-                                  : pick("Скрываю шар, сэр. Я на связи.", "Ухожу в тень, сэр — но на связи."));
+            speak(mc, cfg.showOrb ? pick("Шар возвращается.", "Возвращаюсь на плечо.")
+                                  : pick("Скрываю шар. Я на связи.", "Ухожу в тень — но на связи."));
         } catch (Throwable ignored) {
         }
     }
@@ -457,7 +457,7 @@ public final class JarvisHud {
             if (System.currentTimeMillis() - lastSay < 2000) return;
             int hp = (int) Math.ceil(mc.player.getHealth());
             int food = mc.player.getHungerManager().getFoodLevel();
-            String hpState = hp <= 6 ? "Сэр, здоровье критическое! " : "";
+            String hpState = hp <= 6 ? "здоровье критическое! " : "";
             String env = "";
             if (playersNear + hostilesNear > 0)
                 env = " Вижу: " + playersNear + " игрок(ов), " + hostilesNear + " враждебных.";
@@ -483,7 +483,7 @@ public final class JarvisHud {
                         + (damageCount % 10 == 1 && damageCount % 100 != 11 ? "стычка" : "стычек") + ".";
             speak(mc, String.format(pick(
                     "%sЗдоровье %d из 20. Голод %d. Координаты: %d, %d, %d. %d кадров в секунду.%s",
-                    "%sДоклад, сэр: здоровье %d из 20, голод %d, координаты %d, %d, %d, %d FPS.%s"),
+                    "%sДоклад: здоровье %d из 20, голод %d, координаты %d, %d, %d, %d FPS.%s"),
                     hpState, hp, food,
                     (int) mc.player.getX(), (int) mc.player.getY(), (int) mc.player.getZ(),
                     mc.getCurrentFps(), env));
@@ -505,8 +505,8 @@ public final class JarvisHud {
             String cmd = creativeState ? "gamemode creative" : "gamemode survival";
             if (mc.player.networkHandler != null) {
                 mc.player.networkHandler.sendChatCommand(cmd);
-                speak(mc, creativeState ? pick("Переключаю в креатив. Строй, сэр.", "Креатив включён. Творите, сэр.")
-                                    : pick("Переключаю в выживание.", "Выживание, сэр. Осторожнее там."));
+                speak(mc, creativeState ? pick("Переключаю в креатив. Строй.", "Креатив включён. Твори.")
+                                    : pick("Переключаю в выживание.", "Выживание. Осторожнее там."));
             }
         } catch (Throwable ignored) {
         }

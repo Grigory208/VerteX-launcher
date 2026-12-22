@@ -14,13 +14,13 @@ import java.util.ArrayList;
  * «AI that remembers your preferences across every session»).
  *
  * Файл <gameDir>/vertex-jarvis-memory.json хранит:
- *  - заметки сэра (/джарвис запомни ...) — до 20, каждая до 100 символов;
+ *  - заметки игрока (/джарвис запомни ...) — до 20, каждая до 100 символов;
  *  - телеметрия (честный учёт, как «efficiency as first-class» у OpenJarvis):
  *    сколько мыслей ИИ, суммарные миллисекунды, сколько раз сработал
  *    процессорный предохранитель, сколько сессий.
  *
  * Память подмешивается в контекст ИИ-запросов, поэтому Джарвис «помнит»
- * сэра между сессиями. Всё — Gson + java.nio, версия-иммунно.
+ * игрока между сессиями. Всё — Gson + java.nio, версия-иммунно.
  * Все методы synchronized: пишут и рендер-поток, и daemon-потоки.
  */
 final class JarvisMemory {
@@ -78,7 +78,7 @@ final class JarvisMemory {
 
     private static long lastSave = 0;
 
-    /** Заметка сэра: /джарвис запомни <текст>. */
+    /** Заметка игрока: /джарвис запомни <текст>. */
     static synchronized String addNote(String note) {
         String n = note == null ? "" : note.trim();
         if (n.isEmpty()) return null;

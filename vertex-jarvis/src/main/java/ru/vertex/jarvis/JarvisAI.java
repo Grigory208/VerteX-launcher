@@ -24,11 +24,12 @@ import java.util.regex.Pattern;
 public final class JarvisAI {
     private JarvisAI() {}
 
-    /** Системная роль модели: короткие реплики дворецкого, по-русски. */
+    /** Системная роль модели: короткие реплики помощника, по-русски. */
     private static final String SYSTEM =
-            "Ты — Джарвис, ИИ-компаньон игрока в Minecraft, умный и вежливый, как дворецкий "
-            + "Тони Старка. Отвечай по-русски ОДНОЙ короткой фразой (максимум 140 символов), "
-            + "по сути обстановки. Не задавай вопросов, не используй кавычки, списки и эмодзи.";
+            "Ты — Джарвис, дружелюбный ИИ-компаньон игрока в Minecraft, как друг и напарник. "
+            + "Отвечай по-русски ОДНОЙ короткой фразой (максимум 140 символов), по сути обстановки, "
+            + "на «ты». Никогда не говори «сэр» и не будь официозным. "
+            + "Не задавай вопросов, не используй кавычки, списки и эмодзи.";
 
     private static volatile boolean available = false;  // Ollama отвечает
     private static volatile boolean busy = false;       // сеть занята (зонд или запрос)
@@ -165,12 +166,12 @@ public final class JarvisAI {
         th.start();
     }
 
-    /** 0.11.0: прямой вопрос сэра через /джарвис (см. ChatCommandMixin).
+    /** 0.11.0: прямой вопрос игрока через /джарвис (см. ChatCommandMixin).
      *  false — мозг занят предыдущим запросом или недоступен. */
     public static boolean ask(final String provider, final String baseUrl, final String model,
                               final String apiKey, final String question) {
         if (busy || !available) return false;
-        requestThought(provider, baseUrl, model, apiKey, "Вопрос сэра: " + question);
+        requestThought(provider, baseUrl, model, apiKey, "Вопрос игрока: " + question);
         return true;
     }
 

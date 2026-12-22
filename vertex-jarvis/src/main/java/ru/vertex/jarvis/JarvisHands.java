@@ -69,9 +69,9 @@ final class JarvisHands {
                 Path out = dir.resolve("jarvis-"
                         + new SimpleDateFormat("yyyy-MM-dd-HH-mm-ss").format(new Date()) + ".png");
                 ImageIO.write(img, "png", out.toFile());
-                shotResult = "Снимок сохранён, сэр: " + out.getFileName();
+                shotResult = "Снимок сохранён: " + out.getFileName();
             } catch (Throwable e) {
-                shotResult = "Сэр, снимок не удался: " + e.getClass().getSimpleName();
+                shotResult = "Снимок не удался: " + e.getClass().getSimpleName();
             } finally {
                 shooting = false;
             }
