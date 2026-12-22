@@ -322,12 +322,13 @@ public final class BedTutor {
 
     // ==================================================== ПОДСВЕТКА: СКАН
     private static final int MAX_CELLS = 36;
-    private static final int[] cellX = new int[MAX_CELLS];
-    private static final int[] cellY = new int[MAX_CELLS];
-    private static final int[] cellZ = new int[MAX_CELLS];
-    private static final byte[] cellKind = new byte[MAX_CELLS]; // 0 пол, 1 стены, 2 крыша
-    private static int cellN = 0;
-    private static boolean bedFound = false;
+    // package-visible: читает BedTutor3D (3D-рисование мира)
+    static final int[] cellX = new int[MAX_CELLS];
+    static final int[] cellY = new int[MAX_CELLS];
+    static final int[] cellZ = new int[MAX_CELLS];
+    static final byte[] cellKind = new byte[MAX_CELLS]; // 0 пол, 1 стены, 2 крыша
+    static int cellN = 0;
+    static boolean bedFound = false;
     private static double bedLX, bedLY, bedLZ; // центр кровати (для подписи)
     private static int frame = 0;
 
@@ -416,6 +417,15 @@ public final class BedTutor {
         if (!VertexCore.CONFIG.bedGlow || !bedFound || cellN == 0) return;
         try {
             if (mc.player == null || mc.world == null) return;
+            renderProjection(ctx, mc, !BedTutor3D.working());
+        } catch (Throwable t) {
+            HudRenderer.logErr(t);
+        }
+    }
+
+    /** 3D-подсветка рисует кубы сама; 2D-рамки нужны только если 3D не жива. */
+    private static void renderProjection(DrawContext ctx, MinecraftClient mc, boolean drawBoxes) {
+        try {
             var eye = mc.player.getEyePos();
             double ex = eye.x, ey = eye.y, ez = eye.z;
             double yaw = Math.toRadians(mc.player.getYaw());
@@ -439,7 +449,7 @@ public final class BedTutor {
             double ux = ry * fz - rz * fy, uy = rz * fx - rx * fz, uz = rx * fy - ry * fx;
 
             TextRenderer tr = mc.textRenderer;
-            for (int i = 0; i < cellN; i++) {
+            for (int i = drawBoxes ? 0 : cellN; i < cellN; i++) {
                 int bx = cellX[i], by = cellY[i], bz = cellZ[i];
                 double dx0 = bx - ex, dy0 = by - ey, dz0 = bz - ez;
                 double dist2 = dx0 * dx0 + dy0 * dy0 + dz0 * dz0;

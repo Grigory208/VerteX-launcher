@@ -429,11 +429,11 @@ public final class HudRenderer {
             double x = target.getX(), y = target.getY() + target.getHeight() * 0.6, z = target.getZ();
             for (int i = 0; i < 10; i++) {
                 double a = (Math.PI * 2 * i) / 10.0;
-                mc.world.addParticle(ParticleTypes.CRIT,
+                mc.world.addParticleClient(ParticleTypes.CRIT,
                         x + Math.cos(a) * 0.4, y, z + Math.sin(a) * 0.4,
                         Math.cos(a) * 0.15, 0.15, Math.sin(a) * 0.15);
             }
-            mc.world.addParticle(ParticleTypes.ENCHANTED_HIT, x, y + 0.4, z, 0, 0.1, 0);
+            mc.world.addParticleClient(ParticleTypes.ENCHANTED_HIT, x, y + 0.4, z, 0, 0.1, 0);
         } catch (Throwable t) {
             logErr(t);
         }

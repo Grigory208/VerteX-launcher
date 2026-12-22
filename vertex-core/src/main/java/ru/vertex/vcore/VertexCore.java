@@ -16,6 +16,7 @@ public class VertexCore implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         CONFIG.load();
+        BedTutor3D.init(); // 3D-подсветка (fabric-api, опционально; без него — 2D-фоллбэк)
         LOGGER.info("[vcore] готов: меню — правый Shift в игре.");
     }
 }
