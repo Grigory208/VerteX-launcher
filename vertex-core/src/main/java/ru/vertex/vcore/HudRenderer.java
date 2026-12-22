@@ -42,7 +42,7 @@ import java.util.Map;
  *  - скорость по дельтам координат (getVelocity сломан в 1.21.11),
  *    броня через getEquippedStack (getArmorStack/getStack отсутствуют в 1.21.11),
  *    насыщение через getHungerManager().getSaturationLevel(),
- *    пинг через getGameProfile().getId() + getPlayerListEntry (getUuid не совпадает между версиями).
+ *    пинг через getGameProfile().id() + getPlayerListEntry (getUuid не совпадает между версиями).
  *
  * Панели: у каждой id, целевая позиция (из конфига либо авто) и текущая
  * анимированная позиция (lerp). При открытом меню (правый Shift) любую панель
@@ -215,7 +215,7 @@ public final class HudRenderer {
                 try {
                     var nh = mc.getNetworkHandler();
                     if (nh == null) return new String[]{"Пинг", "—"};
-                    PlayerListEntry e = nh.getPlayerListEntry(mc.player.getGameProfile().getId());
+                    PlayerListEntry e = nh.getPlayerListEntry(mc.player.getGameProfile().id()); // authlib 6+: getId → id
                     int p = e == null ? -1 : e.getLatency();
                     String v = p < 0 ? "—" : p + " мс";
                     return new String[]{"Пинг", v};
