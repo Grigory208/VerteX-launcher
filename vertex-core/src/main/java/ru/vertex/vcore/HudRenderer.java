@@ -129,6 +129,7 @@ public final class HudRenderer {
             // меню теперь настоящий Screen (как в CM): курсор свободен, игра не получает клики
             // drag/обводка только в режиме редактирования — вкладка «Перемещ.» меню
             menuOpen = mc.currentScreen instanceof VcMenuScreen && VcMenuScreen.isEditTab();
+            CitySearchScreen.ensureRestored(mc); // 1.0.10: вернуть родной char-callback, если поиск закрыли Esc
             handleMenuKey(mc);
             updateCombo(mc);
             trackClicks();

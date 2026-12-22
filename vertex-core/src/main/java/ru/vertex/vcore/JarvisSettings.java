@@ -72,8 +72,17 @@ final class JarvisSettings {
             {"gemini-1.5-flash", "gemini-1.5-flash-8b"},
             {"gpt-4o-mini", "gpt-4.1-mini"}
     };
-    private static final String[] CITIES = {
-            "", "Москва", "Санкт-Петербург", "Киев", "Харьков", "Минск", "Астана", "Ташкент", "Бишкек", "Ереван"
+    // 1.0.10: база городов — только РФ (по просьбе сэра), по алфавиту; "" = без погоды.
+    // Город можно и вписать любым через окно поиска (CitySearchScreen) — open-meteo понимает любой название.
+    static final String[] CITIES = {
+            "", "Астрахань", "Барнаул", "Белгород", "Брянск", "Владивосток", "Волгоград", "Воронеж",
+            "Екатеринбург", "Иваново", "Ижевск", "Иркутск", "Казань", "Калининград", "Кемерово",
+            "Киров", "Краснодар", "Красноярск", "Курск", "Липецк", "Магнитогорск", "Махачкала",
+            "Москва", "Набережные Челны", "Нижневартовск", "Нижний Новгород", "Новокузнецк", "Новосибирск",
+            "Норильск", "Омск", "Оренбург", "Пенза", "Пермь", "Петрозаводск", "Ростов-на-Дону", "Рязань",
+            "Самара", "Санкт-Петербург", "Саратов", "Севастополь", "Симферополь", "Смоленск", "Сочи",
+            "Ставрополь", "Сургут", "Тверь", "Тольятти", "Томск", "Тула", "Тюмень", "Уфа", "Ульяновск",
+            "Хабаровск", "Чебоксары", "Челябинск", "Якутск", "Ярославль"
     };
     /** Точные русские имена областей — как в списке JarvisAlerts (держать синхронно). */
     private static final String[] REGIONS = {
@@ -164,6 +173,42 @@ final class JarvisSettings {
 
     static String label(int row) {
         return LABELS[row];
+    }
+
+    /** Город из базы по индексу (для окна поиска). */
+    static String city(int i) {
+        return CITIES[i];
+    }
+
+    /** 1.0.10: выбрать город из окна поиска — сразу пишем файл, Джарвис подхватит вотчером. */
+    static void setCity(String city) {
+        try {
+            json.addProperty("aiCity", city == null ? "" : city);
+            save();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * 1.0.10: фильтр базы городов для окна поиска (без ""). Возвращает индексы CITIES.
+     * Регистр не важен; допускаем опечатку ё/е. Аллокации допустимы — окно открыто только в меню.
+     */
+    static int[] filterCities(String q) {
+        String s = q == null ? "" : q.trim().toLowerCase(Locale.ROOT).replace('ё', 'е');
+        if (s.isEmpty()) {
+            int[] all = new int[CITIES.length - 1];
+            for (int i = 1; i < CITIES.length; i++) all[i - 1] = i;
+            return all;
+        }
+        int[] tmp = new int[CITIES.length];
+        int n = 0;
+        for (int i = 1; i < CITIES.length; i++) {
+            String c = CITIES[i].toLowerCase(Locale.ROOT).replace('ё', 'е');
+            if (c.contains(s)) tmp[n++] = i;
+        }
+        int[] res = new int[n];
+        System.arraycopy(tmp, 0, res, 0, n);
+        return res;
     }
 
     /** Изменить значение: dir = +1 (Enter/ЛКМ) или −1 (кнопка −). Сразу сохраняет файл. */

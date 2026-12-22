@@ -109,7 +109,7 @@ public final class VcMenuScreen extends Screen {
             } else if (jvTab) {
                 // 1.0.8: настройки VertexJarvis (файл vertex-jarvis.json, мод сам подхватит)
                 drawJarvis(ctx, tr, gridTop, rows, mouseX, mouseY, acc);
-                HudRenderer.textC(ctx, tr, "ЛКМ/Enter — переключить · −/+ — меньше/больше · действует на лету · Esc — закрыть",
+                HudRenderer.textC(ctx, tr, "ЛКМ/Enter — переключить · −/+ — меньше/больше · город — ЛКМ = поиск · Esc — закрыть",
                         panelX + panelW / 2, panelY + panelH - 10, HudRenderer.C_DIM);
             } else if (!view) {
                 drawModules(ctx, tr, mc, gridTop, rows, mouseX, mouseY);
@@ -365,7 +365,7 @@ public final class VcMenuScreen extends Screen {
         }
     }
 
-    /** 1.0.8: клик по строке настроек Джарвиса — выбрать и переключить. */
+    /** 1.0.8: клик по строке настроек Джарвиса — выбрать и переключить. 1.0.10: «Погода (город)» — окно поиска. */
     private void pickJarvisCell(double mx2, double my2, int rows) {
         int top = panelY + HEADER_H + TAB_H;
         for (int i = 0; i < JarvisSettings.ROWS; i++) {
@@ -373,6 +373,11 @@ public final class VcMenuScreen extends Screen {
             int cy = top + (i % rows) * ROW_H;
             if (mx2 >= cx && mx2 < cx + CELL_W && my2 >= cy && my2 < cy + ROW_H) {
                 jvSel = i;
+                if (i == JarvisSettings.R_CITY) {
+                    // 1.0.10: город — через окно поиска по базе городов
+                    MinecraftClient.getInstance().setScreen(new CitySearchScreen());
+                    return;
+                }
                 JarvisSettings.adjust(i, 1);
                 return;
             }
