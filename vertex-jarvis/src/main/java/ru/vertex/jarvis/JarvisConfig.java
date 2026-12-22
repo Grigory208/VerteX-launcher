@@ -25,6 +25,8 @@ public final class JarvisConfig {
     public Integer aiEverySec = 120;                  // 0.8.0: не чаще раза в N секунд думать ИИ (меньше нагрузка)
     public Double aiCpuMax = 0.90;                    // 0.8.0: предохранитель — если CPU системы занят сильнее, ИИ молчит (правила)
     public String aiCity = "";                        // 0.10.0: город для погоды в докладе (например "Москва"); пусто — без погоды
+    public String aiRegion = "";                      // 0.12.5: область Украины игрока по-русски (например "Харьковская область"); пусто — тревоги выключены
+    public Boolean aiAlerts = Boolean.TRUE;           // 0.12.5: модуль тревог UA (опрос ubilling.net.ua раз в 30 с, daemon-поток)
 
     private transient Path path;
 
@@ -54,6 +56,9 @@ public final class JarvisConfig {
                             ? 0.90 : parsed.aiCpuMax;
                     // 0.10.0: город для погоды (пусто — функции погоды нет)
                     this.aiCity = parsed.aiCity == null ? "" : parsed.aiCity;
+                    // 0.12.5: тревоги UA
+                    this.aiRegion = parsed.aiRegion == null ? "" : parsed.aiRegion;
+                    this.aiAlerts = parsed.aiAlerts == null ? Boolean.TRUE : parsed.aiAlerts;
                 }
             }
         } catch (Throwable t) {

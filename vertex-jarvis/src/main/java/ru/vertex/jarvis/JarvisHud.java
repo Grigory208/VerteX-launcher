@@ -150,6 +150,10 @@ public final class JarvisHud {
         String shot = JarvisHands.pollShot();
         if (shot != null) speak(mc, shot);
 
+        // 0.12.5: тревоги UA — one-shot события (объявление/отбой в моей области)
+        String ev = JarvisAlerts.pollEvent();
+        if (ev != null) speak(mc, ev);
+
         // разведка мира, реакция на голос и «мышление» — свои троттлы внутри
         scanWorld(mc, now);
         watchVoice(mc, now);
@@ -473,6 +477,12 @@ public final class JarvisHud {
             env = env + " Время " + JarvisHands.clock() + ".";
             String wx = JarvisHands.weather();
             if (wx != null) env = env + " " + wx;
+            // 0.12.5: тревоги UA — только при русской системе (анализатор языка) и включённом модуле
+            if ("ru".equals(java.util.Locale.getDefault().getLanguage())
+                    && JarvisMod.CONFIG.aiAlerts == Boolean.TRUE) {
+                String al = JarvisAlerts.reportLine();
+                if (al != null) env = env + " " + al;
+            }
             String brain = JarvisAI.isAvailable()
                     ? ("ollama".equalsIgnoreCase(String.valueOf(JarvisMod.CONFIG.aiProvider))
                        ? "ИИ (Ollama) активен." : "ИИ (облако: " + JarvisMod.CONFIG.aiProvider + ") активен.")
