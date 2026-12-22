@@ -33,6 +33,7 @@ public final class JarvisConfig {
     public Double aiNight = 1.0;                      // чувствительность входа «ночь/час суток» (0…2)
     public Double aiNear = 1.0;                       // чувствительность входа «тревожные соседи» (0…2)
     public Double aiYellow = 1.0;                     // чувствительность входа «жёлтый уровень» (0…2)
+    public Boolean aiSiren = Boolean.TRUE;            // 0.12.7: сирена (вой) при объявлении тревоги в своей области
 
     private transient Path path;
 
@@ -72,6 +73,8 @@ public final class JarvisConfig {
                     this.aiNight = (parsed.aiNight == null || parsed.aiNight < 0 || parsed.aiNight > 2) ? 1.0 : parsed.aiNight;
                     this.aiNear = (parsed.aiNear == null || parsed.aiNear < 0 || parsed.aiNear > 2) ? 1.0 : parsed.aiNear;
                     this.aiYellow = (parsed.aiYellow == null || parsed.aiYellow < 0 || parsed.aiYellow > 2) ? 1.0 : parsed.aiYellow;
+                    // 0.12.7: сирена при старте тревоги своей области
+                    this.aiSiren = parsed.aiSiren == null ? Boolean.TRUE : parsed.aiSiren;
                 }
             }
         } catch (Throwable t) {

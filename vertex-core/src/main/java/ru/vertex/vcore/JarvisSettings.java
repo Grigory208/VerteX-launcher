@@ -36,29 +36,29 @@ final class JarvisSettings {
     // индексы строк
     static final int R_ENABLED = 0, R_ORB = 1, R_VOICE = 2, R_BRAIN = 3, R_PROVIDER = 4, R_MODEL = 5,
             R_EVERY = 6, R_CPU = 7, R_CITY = 8, R_REGION = 9, R_ALERTS = 10,
-            R_PREDICT = 11, R_SAY = 12, R_NIGHT = 13, R_NEAR = 14, R_YELLOW = 15;
-    static final int ROWS = 16;
+            R_PREDICT = 11, R_SAY = 12, R_NIGHT = 13, R_NEAR = 14, R_YELLOW = 15, R_SIREN = 16;
+    static final int ROWS = 17;
 
     private static final String[] IDS = {
             "enabled", "showOrb", "voice", "aiEnabled", "aiProvider", "aiModel",
             "aiEverySec", "aiCpuMax", "aiCity", "aiRegion", "aiAlerts",
-            "aiPredict", "aiPredictSay", "aiNight", "aiNear", "aiYellow"
+            "aiPredict", "aiPredictSay", "aiNight", "aiNear", "aiYellow", "aiSiren"
     };
     private static final String[] LABELS = {
             "Джарвис активен", "Шар у плеча", "Голос (громкость)", "Мозг (ИИ)", "Провайдер ИИ", "Модель ИИ",
             "Думать не чаще", "CPU-лимит мозга", "Погода (город)", "Область тревог UA", "Тревоги UA",
-            "Прогноз риска", "Говорить при риске", "Чувств. ночь", "Чувств. соседи", "Чувств. жёлтый"
+            "Прогноз риска", "Говорить при риске", "Чувств. ночь", "Чувств. соседи", "Чувств. жёлтый", "Сирена"
     };
     private static final int[] KINDS = {
             K_BOOL, K_BOOL, K_BOOL, K_BOOL, K_ENUM, K_ENUM,
             K_NUM, K_NUM, K_ENUM, K_ENUM, K_BOOL,
-            K_BOOL, K_NUM, K_NUM, K_NUM, K_NUM
+            K_BOOL, K_NUM, K_NUM, K_NUM, K_NUM, K_BOOL
     };
     // параметры числовых строк: {мин, макс, шаг}
     private static final double[][] NUMS = {
             {0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0},
             {30, 600, 30}, {0.50, 1.00, 0.05}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0},
-            {0, 0, 0}, {50, 95, 5}, {0, 2, 0.25}, {0, 2, 0.25}, {0, 2, 0.25}
+            {0, 0, 0}, {50, 95, 5}, {0, 2, 0.25}, {0, 2, 0.25}, {0, 2, 0.25}, {0, 0, 0}
     };
 
     // ---- списки для циклов ----
@@ -157,6 +157,7 @@ final class JarvisSettings {
             case R_NIGHT:    return String.format(Locale.ROOT, "×%.2f", gd(row, 1.0));
             case R_NEAR:     return String.format(Locale.ROOT, "×%.2f", gd(row, 1.0));
             case R_YELLOW:   return String.format(Locale.ROOT, "×%.2f", gd(row, 1.0));
+            case R_SIREN:    return gb(row, true) ? "ВКЛ" : "ВЫКЛ";
             default:         return "";
         }
     }

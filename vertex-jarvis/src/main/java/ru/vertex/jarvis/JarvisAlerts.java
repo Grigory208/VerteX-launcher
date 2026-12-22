@@ -255,6 +255,9 @@ final class JarvisAlerts {
 
             boolean myNow = snap[mi];
             if (ready && myNow != lastMy) {
+                // 0.12.7: сирена только при НАЧАЛЕ тревоги (как у реальных уличных сирен), не при отбое.
+                // JarvisSiren сам проверит настройку aiSiren и играет в daemon-потоке.
+                if (myNow) JarvisSiren.play();
                 event = myNow
                         ? (Math.random() < 0.5
                            ? "Сэр, в вашем регионе объявлена воздушная тревога — в укрытие!"
