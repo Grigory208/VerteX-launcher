@@ -229,6 +229,9 @@ public final class JarvisAI {
                     }
                     String content = extractContent(text);
                     if (content != null) {
+                        // 0.12.2: Qwen3 может прислать блок размышлений <think>…</think —
+                        // срезаем (регэксп только на событии ответа, не в кадре)
+                        content = content.replaceAll("(?s)<think>.*?</think", "").trim();
                         content = content.replace('\n', ' ').replace('\r', ' ').trim();
                         if (content.length() > 200) content = content.substring(0, 200);
                         if (!content.isEmpty()) {
