@@ -556,8 +556,10 @@ public final class JarvisHud {
         // --- цель шара в мире: у ЛЕВОГО ПЛЕЧА игрока (yaw-относительно) — не лезет в прицел в PvP;
         // в holdMode (угроза рядом) — отступает на 6 блоков ЗА СПИНУ и ниже, чтобы не отвлекать;
         // при повороте камере шар плавно «догоняет» (lerp 0.08), при беге отстаёт — живой компаньон
-        double back = holdMode ? 6.0 : 1.4;   // назад от игрока
-        double side = holdMode ? 2.0 : 2.6;   // влево
+        // 0.12.1 ФИКС: в мирном режиме -0.7 = чуть ВПЕРЕДИ плеча (было 1.4 позади плоскости
+        // глаз → глубина zv была отрицательной → «за камерой» → шар исчезал через секунду);
+        double back = holdMode ? 6.0 : -0.7;  // назад от игрока (отрицательное = впереди)
+        double side = holdMode ? 2.0 : 1.8;   // влево
         double tx = mc.player.getX() + Math.cos(yawR) * side + Math.sin(yawR) * back;
         double ty = mc.player.getY() + (holdMode ? 1.2 : 1.6) + Math.sin(t / 450.0) * 0.12;
         double tz = mc.player.getZ() + Math.sin(yawR) * side - Math.cos(yawR) * back;
@@ -612,10 +614,17 @@ public final class JarvisHud {
             }
         }
 
-        // --- проверка стен: луч глаза → шар ---
-        if (occluded(mc, ex, ey, ez, orbWX, orbWY, orbWZ)) return;
-
         int cx = (int) Math.round(sx), cy = (int) Math.round(sy);
+
+        // --- проверка стен: луч глаза → шар ---
+        // 0.12.1: в holdMode шар за стеной не исчезает полностью — скромный призрак
+        // (сэр видит, что Джарвис рядом и держится позади, но шар не отвлекает от боя)
+        if (occluded(mc, ex, ey, ez, orbWX, orbWY, orbWZ)) {
+            if (!holdMode) return;             // мирный режим — честно прячем за стеной
+            ring(ctx, cx, cy, 3, 0x50E53A3A);  // holdMode — тусклый призрак (полупрозрачный красный)
+            fillCircle(ctx, cx, cy, 2, 0x50FF5050);
+            return;
+        }
 
         // --- скан-импульс: после разведки (каждые 5 с) по шару пробегает циановое кольцо ---
         long sinceScan = t - lastScan;

@@ -79,6 +79,12 @@ public final class JarvisAI {
                 || p.equals("gemini") || p.equals("openai");
     }
 
+    /** 0.12.1: KoboldCpp — локальный рантайм GGUF, ОДИН .exe без установки (легче Ollama);
+     *  OpenAI-совместимый /v1/chat/completions на http://127.0.0.1:5001, без ключа. */
+    private static boolean isKobold(String provider) {
+        return provider != null && provider.toLowerCase().equals("kobold");
+    }
+
     /** Полный URL запроса для провайдера. */
     private static String endpointFor(String provider, String localUrl) {
         String p = provider == null ? "ollama" : provider.toLowerCase();
@@ -87,6 +93,8 @@ public final class JarvisAI {
         if (p.equals("mistral")) return "https://api.mistral.ai/v1/chat/completions";
         if (p.equals("gemini")) return "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
         if (p.equals("openai")) return "https://api.openai.com/v1/chat/completions";
+        if (p.equals("kobold")) return (localUrl == null || localUrl.isEmpty()
+                ? "http://127.0.0.1:5001" : localUrl) + "/v1/chat/completions";
         return (localUrl == null || localUrl.isEmpty() ? "http://127.0.0.1:11434" : localUrl) + "/api/chat";
     }
 
@@ -111,7 +119,11 @@ public final class JarvisAI {
             lastError = ok ? "" : "нет API-ключа (aiKey)";
             return;
         }
-        if (baseUrl == null || baseUrl.isEmpty()) return;
+        final boolean kb = isKobold(provider);
+        // KoboldCpp можно не указывать aiUrl — по умолчанию его порт 5001
+        final String url0 = (baseUrl == null || baseUrl.isEmpty())
+                ? (kb ? "http://127.0.0.1:5001" : "") : baseUrl;
+        if (url0.isEmpty()) return;
         long now = System.currentTimeMillis();
         if (now - lastProbe < (available ? 300000L : 60000L)) return;
         lastProbe = now;
@@ -121,26 +133,29 @@ public final class JarvisAI {
             public void run() {
                 boolean wasOk = everOk;
                 try {
-                    HttpURLConnection c = (HttpURLConnection) new URL(baseUrl + "/api/tags").openConnection();
+                    // Ollama — GET /api/tags; KoboldCpp — GET /api/extra/version (любой ответ = жив)
+                    HttpURLConnection c = (HttpURLConnection) new URL(
+                            url0 + (kb ? "/api/extra/version" : "/api/tags")).openConnection();
                     c.setConnectTimeout(1500);
                     c.setReadTimeout(2500);
                     int code = c.getResponseCode();
-                    if (code == 200) {
+                    if (code == 200 || (kb && code > 0)) {
                         available = true;
                         lastError = "";
                         if (!everOk) {
                             everOk = true;
-                            JarvisMod.LOGGER.info("[vertexjarvis] ИИ-мозг подключён (Ollama: {})", baseUrl);
+                            JarvisMod.LOGGER.info("[vertexjarvis] ИИ-мозг подключён ({}: {})",
+                                    kb ? "KoboldCpp" : "Ollama", url0);
                         }
                     } else {
                         available = false;
                         lastError = "HTTP " + code;
-                        if (wasOk) JarvisMod.LOGGER.warn("[vertexjarvis] Ollama недоступен: HTTP {}", code);
+                        if (wasOk) JarvisMod.LOGGER.warn("[vertexjarvis] локальный ИИ недоступен: HTTP {}", code);
                     }
                 } catch (Throwable t) {
                     available = false;
                     lastError = t.toString();
-                    if (wasOk) JarvisMod.LOGGER.warn("[vertexjarvis] Ollama недоступен: {}", t.toString());
+                    if (wasOk) JarvisMod.LOGGER.warn("[vertexjarvis] локальный ИИ недоступен: {}", t.toString());
                 } finally {
                     busy = false;
                 }
@@ -166,6 +181,7 @@ public final class JarvisAI {
                                       final String apiKey, final String situation) {
         if (busy || !available) return;
         final boolean cloud = isCloud(provider);
+        final boolean kb = isKobold(provider);
         final String url = endpointFor(provider, baseUrl);
         busy = true;
         Thread th = new Thread("VertexJarvis-AI") {
@@ -174,12 +190,12 @@ public final class JarvisAI {
                 final long t0 = System.currentTimeMillis(); // 0.12.0: телеметрия (учёт времени мысли)
                 try {
                     String m = model == null || model.isEmpty()
-                            ? (cloud ? "llama-3.1-8b-instant" : "qwen2.5:0.5b") : model;
+                            ? (cloud ? "llama-3.1-8b-instant" : kb ? "koboldcpp" : "qwen2.5:0.5b") : model;
                     String body = "{\"model\":\"" + jesc(m)
                             + "\",\"messages\":["
                             + "{\"role\":\"system\",\"content\":\"" + jesc(SYSTEM) + "\"},"
                             + "{\"role\":\"user\",\"content\":\"" + jesc(situation) + "\"}],";
-                    if (cloud) {
+                    if (cloud || kb) { // KoboldCpp понимает OpenAI-формат (max_tokens), ключ не нужен
                         body = body + "\"max_tokens\":80,\"temperature\":0.7,\"stream\":false}";
                     } else {
                         body = body + "\"stream\":false,"
