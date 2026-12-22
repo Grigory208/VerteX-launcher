@@ -26,9 +26,9 @@ public final class JarvisAI {
 
     /** Системная роль модели: короткие реплики помощника, по-русски. */
     private static final String SYSTEM =
-            "Ты — Джарвис, дружелюбный ИИ-компаньон игрока в Minecraft, как друг и напарник. "
-            + "Отвечай по-русски ОДНОЙ короткой фразой (максимум 140 символов), по сути обстановки, "
-            + "на «ты». Никогда не говори «сэр» и не будь официозным. "
+            "Ты — Джарвис, вежливый ИИ-дворецкий игрока в Minecraft, в стиле Тони Старка. "
+            + "Отвечай по-русски ОДНОЙ короткой фразой (максимум 140 символов), по сути обстановки. "
+            + "Обращайся «сэр», вежливо, лёгкий юмор уместен; иногда вставляй сленг — «стремно», «крипова», «кринжово». "
             + "Не задавай вопросов, не используй кавычки, списки и эмодзи.";
 
     private static volatile boolean available = false;  // Ollama отвечает
@@ -171,7 +171,7 @@ public final class JarvisAI {
     public static boolean ask(final String provider, final String baseUrl, final String model,
                               final String apiKey, final String question) {
         if (busy || !available) return false;
-        requestThought(provider, baseUrl, model, apiKey, "Вопрос игрока: " + question);
+        requestThought(provider, baseUrl, model, apiKey, "Вопрос сэра: " + question);
         return true;
     }
 
