@@ -28,7 +28,7 @@ export interface Profile {
   updated_at: string;
 }
 
-export type ViewKey = 'play' | 'catalog' | 'mods' | 'modpacks' | 'versions' | 'import' | 'jarvis' | 'optimizer' | 'admin';
+export type ViewKey = 'play' | 'catalog' | 'mods' | 'modpacks' | 'versions' | 'import' | 'jarvis' | 'optimizer' | 'servers' | 'admin';
 
 export type SkinType = 'classic' | 'slim';
 

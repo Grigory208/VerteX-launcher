@@ -10,6 +10,7 @@ import { ImportView } from '@/components/ImportView';
 import { AdminView } from '@/components/AdminView';
 import { JarvisView } from '@/components/JarvisView';
 import { OptimizerView } from '@/components/OptimizerView';
+import { ServersView } from '@/components/ServersView';
 import { EditorToolbar } from '@/components/EditorToolbar';
 import { EditToggleButton } from '@/components/EditToggleButton';
 import { EditorOverlay } from '@/components/EditorOverlay';
@@ -78,6 +79,7 @@ function AppContent() {
           {effectiveView === 'import' && <ImportView />}
           {effectiveView === 'jarvis' && <JarvisView auth={auth} onViewChange={setActiveView} />}
           {effectiveView === 'optimizer' && <OptimizerView />}
+          {effectiveView === 'servers' && <ServersView auth={auth} />}
           {effectiveView === 'admin' && auth.isAdmin && <AdminView />}
         </main>
       </div>

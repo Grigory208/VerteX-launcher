@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
 const os = require('os');
 const path = require('path');
 const fs = require('fs');
+const net = require('net');
 const https = require('https');
 const AdmZip = require('adm-zip');
 const { Client } = require('minecraft-launcher-core');
@@ -957,6 +958,8 @@ ipcMain.handle('launch-minecraft', async (event, args) => {
         '-Dfile.encoding=UTF-8',
         ...(javaArgs ? javaArgs.split(' ').filter(Boolean) : []),
         ...(importedPackName ? ['--gameDir', launchDir] : []),
+        // Быстрый вход на сервер прямо из лаунчера (работает на 1.20+, фаза 19).
+        ...(args.serverAddress ? ['--quickPlayMultiplayer', String(args.serverAddress)] : []),
         ...(args._customJvmArgs || []),
         ...(vcoreArg ? [vcoreArg] : []),
       ],
@@ -1374,6 +1377,194 @@ ipcMain.handle('optimizer-restore', async (event, { gamePath }) => {
     writeOptimizerBackup(gamePath, { installed: [] });
     console.log(`[BACKEND] [Optimizer] Откат: удалено ${removed.length} мод(ов).`);
     return { success: true, removed };
+  } catch (e) { return { success: false, error: String((e && e.message) || e) }; }
+});
+
+// ══════════════════ БРАУЗЕР СЕРВЕРОВ (фаза 19) ══════════════════
+// Пинг серверов (Server List Ping по TCP), поиск по публичным мониторингам,
+// избранное пользователя и запуск сразу на сервер (--quickPlayMultiplayer, 1.20+).
+
+function slpEncodeVarint(num) {
+  const bytes = [];
+  let n = num;
+  do { let b = n & 0x7f; n >>>= 7; if (n !== 0) b |= 0x80; bytes.push(b); } while (n !== 0);
+  return Buffer.from(bytes);
+}
+
+function slpDecodeVarint(buf, offset) {
+  let num = 0, shift = 0, idx = offset;
+  for (;;) {
+    if (idx >= buf.length) throw new Error('обрыв varint');
+    const b = buf[idx++];
+    num |= (b & 0x7f) << shift;
+    if (!(b & 0x80)) break;
+    shift += 7;
+    if (shift > 28) throw new Error('varint слишком длинный');
+  }
+  return { value: num, size: idx - offset };
+}
+
+function slpPacket(id, payload) {
+  const body = Buffer.concat([slpEncodeVarint(id), payload]);
+  return Buffer.concat([slpEncodeVarint(body.length), body]);
+}
+
+function slpString(s) {
+  const b = Buffer.from(s, 'utf8');
+  return Buffer.concat([slpEncodeVarint(b.length), b]);
+}
+
+function flattenMotd(desc) {
+  let out = '';
+  const walk = (o) => {
+    if (typeof o === 'string') out += o;
+    else if (o && typeof o === 'object') {
+      if (typeof o.text === 'string') out += o.text;
+      if (Array.isArray(o.extra)) o.extra.forEach(walk);
+      if (typeof o.translate === 'string') out += o.translate;
+    }
+  };
+  walk(desc);
+  return out.replace(/§[0-9a-fk-or]/gi, '').replace(/\s+/g, ' ').trim();
+}
+
+function parseServerAddress(address) {
+  let host = String(address || '').trim();
+  let port = 25565;
+  if (!host) throw new Error('пустой адрес');
+  const m = host.match(/^\[?([^\]\:]+)\]?(?::(\d+))?$/);
+  if (!m) throw new Error(`не похоже на адрес: ${address}`);
+  host = m[1];
+  if (m[2]) port = parseInt(m[2], 10);
+  if (host.startsWith('http://') || host.startsWith('https://')) host = host.replace(/^https?:\/\//, '').split('/')[0];
+  return { host, port };
+}
+
+function slpPing(host, port = 25565, timeoutMs = 5000) {
+  return new Promise((resolve, reject) => {
+    const started = Date.now();
+    const socket = net.createConnection({ host, port });
+    let buf = Buffer.alloc(0);
+    let done = false;
+    const finish = (err, data) => {
+      if (done) return;
+      done = true;
+      try { socket.destroy(); } catch (_) {}
+      err ? reject(err) : resolve(data);
+    };
+    socket.setTimeout(timeoutMs);
+    socket.on('timeout', () => finish(new Error('таймаут подключения')));
+    socket.on('error', (e) => finish(new Error(e.code || e.message)));
+    socket.on('connect', () => {
+      // порт в big-endian (стандарт протокола)
+      const p = Buffer.alloc(2); p.writeUInt16BE(port, 0);
+      const hs = slpPacket(0x00, Buffer.concat([slpEncodeVarint(47), slpString(host), p, slpEncodeVarint(1)]));
+      socket.write(Buffer.concat([hs, slpPacket(0x00, Buffer.alloc(0))]));
+    });
+    socket.on('data', (d) => {
+      buf = Buffer.concat([buf, d]);
+      try {
+        const len = slpDecodeVarint(buf, 0);
+        if (buf.length < len.size + len.value) return;
+        let pkt = buf.slice(len.size, len.size + len.value);
+        const id = slpDecodeVarint(pkt, 0); pkt = pkt.slice(id.size);
+        const strLen = slpDecodeVarint(pkt, 0); pkt = pkt.slice(strLen.size);
+        const json = JSON.parse(pkt.slice(0, strLen.value).toString('utf8'));
+        finish(null, {
+          online: true,
+          latencyMs: Date.now() - started,
+          motd: flattenMotd(json.description),
+          players: { online: json.players?.online ?? 0, max: json.players?.max ?? 0 },
+          version: json.version?.name || '?',
+          icon: typeof json.favicon === 'string' && json.favicon.startsWith('data:image/') ? json.favicon : null,
+        });
+      } catch (_) { /* ждём ещё данные */ }
+    });
+  });
+}
+
+ipcMain.handle('server-ping', async (_e, { address }) => {
+  try {
+    const { host, port } = parseServerAddress(address);
+    return await slpPing(host, port);
+  } catch (e) {
+    return { online: false, error: String((e && e.message) || e) };
+  }
+});
+
+// Парсер выдачи minecraftservers.org (работает и для главной, и для /search/<query>).
+function parseServerListings(html) {
+  const out = [];
+  const re = /<div data-id="(\d+)" class="server-listing[^>]*">([\s\S]*?)(?=<div data-id=|<\/section>)/g;
+  let m;
+  while ((m = re.exec(html)) && out.length < 48) {
+    const chunk = m[2];
+    const nameM = chunk.match(/class="col-md-48 name">\s*<a href="\/server\/\d+">([\s\S]*?)<\/a>/);
+    const urlM = chunk.match(/class="url">([^<]+)</);
+    const playersM = chunk.match(/class="value">([\d,]+)\s*\/\s*([\d,]+)</);
+    const online = /class="value online"/.test(chunk);
+    const clean = (s) => s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;/g, "'").trim();
+    if (nameM && urlM) {
+      const players = playersM ? parseInt(playersM[1].replace(/,/g, ''), 10) : 0;
+      const max = playersM ? parseInt(playersM[2].replace(/,/g, ''), 10) : 0;
+      if (out.some((s) => s.address === clean(urlM[1]))) continue;
+      out.push({ id: m[1], name: clean(nameM[1]), address: clean(urlM[1]), online, players, max, iconUrl: `https://status.minecraftservers.org/icon/${m[1]}.png` });
+    }
+  }
+  return out;
+}
+
+ipcMain.handle('server-monitor-search', async (_e, { query }) => {
+  for (let i = 1; i <= 3; i++) {
+    try {
+      const url = query && query.trim() ? `https://minecraftservers.org/search/${encodeURIComponent(query.trim())}` : 'https://minecraftservers.org/';
+      const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' } });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const html = await res.text();
+      const servers = parseServerListings(html);
+      if (!servers.length) throw new Error('сайт отдал страницу без списка (защита от ботов?)');
+      return { success: true, servers };
+    } catch (e) {
+      console.warn(`[BACKEND] [Servers] Поиск серверов не удался (попытка ${i}/3): ${e.message}`);
+      if (i < 3) await new Promise((r) => setTimeout(r, 1200 * i));
+    }
+  }
+  return { success: false, servers: [], error: 'не удалось получить список серверов (проверьте интернет)' };
+});
+
+// Избранное: локальный файл в userData, работает без аккаунта.
+function getServersFilePath() { return path.join(app.getPath('userData'), 'launcher-servers.json'); }
+
+function readServersFile() {
+  try {
+    if (fs.existsSync(getServersFilePath())) {
+      const d = JSON.parse(fs.readFileSync(getServersFilePath(), 'utf-8'));
+      if (Array.isArray(d.favorites)) return d;
+    }
+  } catch (_) {}
+  return { favorites: [] };
+}
+
+ipcMain.handle('server-favorites-get', () => readServersFile().favorites);
+
+ipcMain.handle('server-favorites-add', (_e, { name, address }) => {
+  try {
+    const { host, port } = parseServerAddress(address);
+    const addr = port === 25565 ? host : `${host}:${port}`;
+    const data = readServersFile();
+    if (data.favorites.some((f) => f.address === addr)) return { success: true, favorites: data.favorites, duplicate: true };
+    data.favorites.push({ name: (name || addr).trim().slice(0, 64), address: addr, addedAt: new Date().toISOString() });
+    fs.writeFileSync(getServersFilePath(), JSON.stringify(data, null, 2));
+    return { success: true, favorites: data.favorites };
+  } catch (e) { return { success: false, error: String((e && e.message) || e) }; }
+});
+
+ipcMain.handle('server-favorites-remove', (_e, { address }) => {
+  try {
+    const data = readServersFile();
+    data.favorites = data.favorites.filter((f) => f.address !== address);
+    fs.writeFileSync(getServersFilePath(), JSON.stringify(data, null, 2));
+    return { success: true, favorites: data.favorites };
   } catch (e) { return { success: false, error: String((e && e.message) || e) }; }
 });
 

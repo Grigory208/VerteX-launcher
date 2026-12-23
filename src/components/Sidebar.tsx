@@ -21,6 +21,7 @@ import {
   KeyRound,
   Bot,
   Gauge,
+  Globe,
 } from 'lucide-react';
 import type { ViewKey } from '@/types';
 
@@ -160,6 +161,7 @@ export function Sidebar({ activeView, onViewChange, auth, mobileOpen, onMobileCl
     { key: 'import', label: 'Импорт сборки', icon: FolderUp },
     { key: 'jarvis', label: 'JARVIS', icon: Bot },
     { key: 'optimizer', label: 'Оптимизатор', icon: Gauge },
+    { key: 'servers', label: 'Серверы', icon: Globe },
   ];
 
   if (showAdmin) {
