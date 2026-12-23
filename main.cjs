@@ -1585,14 +1585,38 @@ async function httpsGetJson(url) {
 }
 
 async function resolveServerJarUrl(core, gameVersion) {
-  if (core === 'paper') {
-    // PaperMC Fill API v3 (v2 выключена — «sunset»).
-    const builds = await httpsGetJson(`https://fill.papermc.io/v3/projects/paper/versions/${encodeURIComponent(gameVersion)}/builds`);
-    if (!Array.isArray(builds) || !builds.length) throw new Error(`у Paper нет сборок для ${gameVersion}`);
+  // Fill API v3 (Paper/Folia/Velocity) — единый формат.
+  if (core === 'paper' || core === 'folia' || core === 'velocity') {
+    const builds = await httpsGetJson(`https://fill.papermc.io/v3/projects/${core}/versions/${encodeURIComponent(gameVersion)}/builds`);
+    if (!Array.isArray(builds) || !builds.length) throw new Error(`у ${core} нет сборок для ${gameVersion}`);
     const latest = builds.reduce((a, b) => ((b.id || 0) > (a.id || 0) ? b : a), builds[0]);
     const url = latest?.downloads?.['server:default']?.url;
-    if (!url) throw new Error(`Paper ${gameVersion} build ${latest.id}: нет ссылки на jar`);
+    if (!url) throw new Error(`${core} ${gameVersion} build ${latest.id}: нет ссылки на jar`);
     return { url, build: String(latest.id) };
+  }
+  if (core === 'spigot') {
+    // GetBukkit API (официальные пересборки Spigot, BuildTools каждый час).
+    const entry = await httpsGetJson(`https://getbukkit.org/api/jars/spigot/${encodeURIComponent(gameVersion)}`).catch(() => null);
+    const dl = entry?.downloadUrl || `/spigot/spigot-${gameVersion}.jar`;
+    return { url: `https://getbukkit.org${dl.startsWith('/') ? dl : '/' + dl}`, build: entry?.version || gameVersion };
+  }
+  if (core === 'leaf') {
+    // Leaf: GitHub releases Winds-Studio/Leaf (tag ver-<mc>, jar — единственный asset).
+    const rel = await httpsGetJson(`https://api.github.com/repos/Winds-Studio/Leaf/releases/tags/ver-${encodeURIComponent(gameVersion)}`);
+    const asset = (rel?.assets || []).find((a) => a.name.endsWith('.jar'));
+    if (!asset) throw new Error(`у Leaf нет jar для ${gameVersion}`);
+    return { url: asset.browser_download_url, build: asset.name.replace(/\.jar$/, '') };
+  }
+  if (core === 'forge' || core === 'neoforge') {
+    // Версия приходит как "<mc>|<buildver>". Скачиваем инсталлер — ставим сами (--installServer).
+    const sep = String(gameVersion).indexOf('|');
+    if (sep < 0) throw new Error('для Forge/NeoForge выберите версию из списка');
+    const mc = gameVersion.slice(0, sep);
+    const ver = gameVersion.slice(sep + 1);
+    const url = core === 'forge'
+      ? `https://maven.minecraftforge.net/net/minecraftforge/forge/${mc}-${ver}/forge-${mc}-${ver}-installer.jar`
+      : `https://maven.neoforged.net/releases/net/neoforged/neoforge/${ver}/neoforge-${ver}-installer.jar`;
+    return { url, build: ver, needsInstaller: true, mcVersion: mc };
   }
   if (core === 'purpur') {
     const data = await httpsGetJson(`https://api.purpurmc.org/v2/purpur/${encodeURIComponent(gameVersion)}`);
@@ -1609,29 +1633,71 @@ async function resolveServerJarUrl(core, gameVersion) {
     if (!url) throw new Error(`у версии ${gameVersion} нет серверного jar`);
     return { url, build: vjson.id || gameVersion };
   }
-  if (core === 'fabric') {
-    const loaders = await httpsGetJson(`https://meta.fabricmc.net/v2/versions/loader/${encodeURIComponent(gameVersion)}`);
-    if (!Array.isArray(loaders) || !loaders.length) throw new Error(`Fabric Loader не поддерживает ${gameVersion}`);
+  if (core === 'fabric' || core === 'quilt') {
+    const meta = core === 'fabric' ? 'https://meta.fabricmc.net/v2' : 'https://meta.quiltmc.org/v3';
+    const loaders = await httpsGetJson(`${meta}/versions/loader/${encodeURIComponent(gameVersion)}`);
+    if (!Array.isArray(loaders) || !loaders.length) throw new Error(`${CORE_LABELS[core]} не поддерживает ${gameVersion}`);
     const loaderVersion = loaders[0]?.loader?.version;
-    const installers = await httpsGetJson('https://meta.fabricmc.net/v2/versions/installer');
+    const installers = await httpsGetJson(`${meta}/versions/installer`);
     const installerVersion = (Array.isArray(installers) ? installers.find((i) => i.stable) || installers[0] : null)?.version;
-    if (!loaderVersion || !installerVersion) throw new Error('не удалось определить версии Fabric Loader/Installer');
-    return { url: `https://meta.fabricmc.net/v2/versions/loader/${encodeURIComponent(gameVersion)}/${loaderVersion}/${installerVersion}/server/jar`, build: `loader-${loaderVersion}` };
+    if (!loaderVersion || !installerVersion) throw new Error('не удалось определить версии Loader/Installer');
+    return { url: `${meta}/versions/loader/${encodeURIComponent(gameVersion)}/${loaderVersion}/${installerVersion}/server/jar`, build: `loader-${loaderVersion}` };
   }
   throw new Error(`неизвестное ядро: ${core}`);
 }
 
-const CORE_LABELS = { paper: 'Paper', purpur: 'Purpur', vanilla: 'Vanilla', fabric: 'Fabric' };
+const CORE_LABELS = {
+  paper: 'Paper', purpur: 'Purpur', leaf: 'Leaf', spigot: 'Spigot', folia: 'Folia', velocity: 'Velocity',
+  vanilla: 'Vanilla', fabric: 'Fabric', quilt: 'Quilt', forge: 'Forge', neoforge: 'NeoForge',
+};
 
 ipcMain.handle('server-core-versions', async (_e, { core }) => {
   try {
     let versions = [];
-    if (core === 'paper') {
+    if (core === 'paper' || core === 'folia' || core === 'velocity') {
       // Fill API v3: versions — объект {семейство: [версии]}, разворачиваем в плоский список.
-      const data = await httpsGetJson('https://fill.papermc.io/v3/projects/paper');
+      const data = await httpsGetJson(`https://fill.papermc.io/v3/projects/${core}`);
       const families = data.versions || {};
       versions = Object.values(families).flat()
-        .filter((v) => typeof v === 'string' && !/-rc\d+|-pre\d+$/i.test(v));
+        .filter((v) => typeof v === 'string' && !/-rc|-pre/i.test(v));
+    } else if (core === 'spigot') {
+      const data = await httpsGetJson('https://getbukkit.org/api/jars/spigot');
+      versions = (Array.isArray(data) ? data : []).map((j) => j.version).filter(Boolean);
+    } else if (core === 'leaf') {
+      const rel = await httpsGetJson('https://api.github.com/repos/Winds-Studio/Leaf/releases?per_page=100');
+      versions = (Array.isArray(rel) ? rel : [])
+        .filter((r) => typeof r.tag_name === 'string' && r.tag_name.startsWith('ver-'))
+        .map((r) => r.tag_name.slice(4));
+    } else if (core === 'forge') {
+      const data = await httpsGetJson('https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json');
+      const promos = data.promos || {};
+      const byMc = {};
+      for (const [key, ver] of Object.entries(promos)) {
+        const m = key.match(/^(1\.[\d.]+)-(latest|recommended)$/);
+        if (!m) continue;
+        if (m[2] === 'recommended' || !byMc[m[1]]) byMc[m[1]] = ver;
+      }
+      versions = Object.entries(byMc)
+        .sort((a, b) => b[0].localeCompare(a[0], 'en', { numeric: true }))
+        .slice(0, 40)
+        .map(([mc, ver]) => `${mc}|${ver}`);
+    } else if (core === 'neoforge') {
+      const data = await httpsGetJson('https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge');
+      const byMc = {};
+      for (const v of data.versions || []) {
+        if (v.includes('-beta') || v.includes('SNAPSHOT')) continue;
+        const m = v.match(/^(\d+)\.(\d+)\.(\d+)$/);
+        if (m) {
+          const mc = m[2] === '0' ? `1.${m[1]}` : `1.${m[1]}.${m[2]}`;
+          if (!byMc[mc]) byMc[mc] = v; // версии отсортированы: первая — новейшая
+        } else if (v.startsWith('47.1.')) {
+          if (!byMc['1.20.1']) byMc['1.20.1'] = v;
+        }
+      }
+      versions = Object.entries(byMc)
+        .sort((a, b) => b[0].localeCompare(a[0], 'en', { numeric: true }))
+        .slice(0, 40)
+        .map(([mc, ver]) => `${mc}|${ver}`);
     } else if (core === 'purpur') {
       const data = await httpsGetJson('https://api.purpurmc.org/v2/purpur');
       versions = (data.versions || []).slice().reverse();
@@ -1640,6 +1706,9 @@ ipcMain.handle('server-core-versions', async (_e, { core }) => {
       versions = (data.versions || []).filter((v) => v.type === 'release').slice(0, 60).map((v) => v.id);
     } else if (core === 'fabric') {
       const data = await httpsGetJson('https://meta.fabricmc.net/v2/versions/game');
+      versions = (data || []).filter((v) => v.stable).map((v) => v.version);
+    } else if (core === 'quilt') {
+      const data = await httpsGetJson('https://meta.quiltmc.org/v3/versions/game');
       versions = (data || []).filter((v) => v.stable).map((v) => v.version);
     } else {
       throw new Error(`неизвестное ядро: ${core}`);
@@ -1650,6 +1719,31 @@ ipcMain.handle('server-core-versions', async (_e, { core }) => {
   }
 });
 
+function sendHostLog(id, chunk) {
+  const lines = String(chunk).split(/\r?\n/).filter(Boolean);
+  for (const line of lines) {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('local-server-log', { id, line });
+  }
+}
+
+// Ищет сгенерированный инсталлером win_args.txt (Forge/NeoForge).
+function findWinArgs(dir) {
+  const libs = path.join(dir, 'libraries');
+  if (!fs.existsSync(libs)) return null;
+  let best = null;
+  const walk = (p) => {
+    for (const f of fs.readdirSync(p, { withFileTypes: true })) {
+      const full = path.join(p, f.name);
+      if (f.isDirectory()) walk(full);
+      else if (f.name === 'win_args.txt') {
+        if (!best || full.length > best.length) best = full; // глубже = новее
+      }
+    }
+  };
+  walk(libs);
+  return best ? path.relative(dir, best) : null;
+}
+
 ipcMain.handle('local-server-create', async (_e, { name, core, gameVersion, ramMb, gamePath, javaFlavor, javaPath }) => {
   try {
     const safeName = String(name || '').replace(/[^a-zA-Z0-9_а-яА-Я\- ]/g, '').trim() || 'MyServer';
@@ -1657,8 +1751,37 @@ ipcMain.handle('local-server-create', async (_e, { name, core, gameVersion, ramM
     if (fs.existsSync(path.join(dir, 'vertex-server.json'))) throw new Error(`сервер «${safeName}» уже создан`);
     fs.mkdirSync(dir, { recursive: true });
     console.log(`[BACKEND] [Host] Создание сервера ${CORE_LABELS[core] || core} ${gameVersion} → ${dir}`);
-    const { url, build } = await resolveServerJarUrl(core, gameVersion);
-    await downloadFile(url, path.join(dir, 'server.jar'));
+    sendHostLog(safeName, `[VerteX] Создаю сервер ${CORE_LABELS[core] || core} ${gameVersion}…`);
+    const resolved = await resolveServerJarUrl(core, gameVersion);
+    const mcForJava = resolved.mcVersion || gameVersion;
+    // Java под версию MC — та же логика, что у игры (GraalVM/Temurin, авто-установка).
+    const javaExec = await ensureJavaRuntime(mcForJava, javaPath, getGameDirectory(gamePath), javaFlavor || 'graalvm');
+    const ram = Math.max(512, parseInt(ramMb, 10) || 2048);
+    let launchArgs;
+    if (resolved.needsInstaller) {
+      // Forge/NeoForge: качаем инсталлер и ставим ядро сами (--installServer, качает библиотеки — это пара минут).
+      sendHostLog(safeName, '[VerteX] Скачиваю инсталлер ядра…');
+      const installerPath = path.join(dir, 'installer.jar');
+      await downloadFile(resolved.url, installerPath);
+      sendHostLog(safeName, '[VerteX] Устанавливаю ядро (--installServer). Это качает библиотеки — займёт пару минут…');
+      await new Promise((resolve, reject) => {
+        const p = spawn(javaExec, ['-jar', 'installer.jar', '--installServer', '.'], { cwd: dir });
+        p.stdout.on('data', (d) => sendHostLog(safeName, d));
+        p.stderr.on('data', (d) => sendHostLog(safeName, d));
+        p.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`установка ядра не удалась (код ${code})`))));
+        p.on('error', reject);
+      });
+      try { fs.unlinkSync(installerPath); } catch (_) {}
+      const winArgs = findWinArgs(dir);
+      if (!winArgs) throw new Error('инсталлер не создал win_args.txt — не знаю, как запустить ядро');
+      fs.writeFileSync(path.join(dir, 'user_jvm_args.txt'), `# VRAM от лаунчера VerteX\n-Xmx${ram}M\n`);
+      launchArgs = ['@user_jvm_args.txt', `@${winArgs}`];
+      sendHostLog(safeName, `[VerteX] ✅ Ядро установлено (${winArgs}).`);
+    } else {
+      sendHostLog(safeName, '[VerteX] Скачиваю jar ядра…');
+      await downloadFile(resolved.url, path.join(dir, 'server.jar'));
+      launchArgs = ['-jar', 'server.jar', 'nogui'];
+    }
     // eula.txt — автоматически принимаем (это пользовательский сервер)
     fs.writeFileSync(path.join(dir, 'eula.txt'), '# Принято лаунчером VerteX\neula=true\n');
     // server.properties: пиратский режим + MOTD
@@ -1671,24 +1794,23 @@ ipcMain.handle('local-server-create', async (_e, { name, core, gameVersion, ramM
       'spawn-protection=0',
       '',
     ].join('\n'));
-    // Java под версию MC — та же логика, что у игры (GraalVM/Temurin, авто-установка).
-    const javaExec = await ensureJavaRuntime(gameVersion, javaPath, getGameDirectory(gamePath), javaFlavor || 'graalvm');
-    const ram = Math.max(512, parseInt(ramMb, 10) || 2048);
+    const batArgs = launchArgs.map((a) => (a.includes(' ') ? `"${a}"` : a)).join(' ');
     const bat = [
       '@echo off',
       `title ${safeName} — Minecraft ${CORE_LABELS[core] || core} ${gameVersion}`,
       'cd /d "%~dp0"',
-      `"${javaExec}" -Xms512M -Xmx${ram}M -jar server.jar nogui`,
+      `"${javaExec}" -Xms512M -Xmx${ram}M ${batArgs}`,
       'pause',
       '',
     ].join('\r\n');
     fs.writeFileSync(path.join(dir, 'start.bat'), bat);
     const meta = {
-      name: safeName, core, coreLabel: CORE_LABELS[core] || core, gameVersion, build,
-      ramMb: ram, java: javaExec, createdAt: new Date().toISOString(),
+      name: safeName, core, coreLabel: CORE_LABELS[core] || core, gameVersion, build: resolved.build,
+      ramMb: ram, java: javaExec, launchArgs, createdAt: new Date().toISOString(),
     };
     fs.writeFileSync(path.join(dir, 'vertex-server.json'), JSON.stringify(meta, null, 2));
     console.log(`[BACKEND] [Host] ✅ Сервер «${safeName}» создан: eula=true, start.bat готов (Java: ${javaExec})`);
+    sendHostLog(safeName, '[VerteX] ✅ Сервер готов! Жмите «Запуск».');
     return { success: true, dir, meta };
   } catch (e) {
     return { success: false, error: String((e && e.message) || e) };
@@ -1722,7 +1844,8 @@ ipcMain.handle('local-server-start', async (_e, { id, gamePath, javaFlavor, java
     if (!fs.existsSync(metaPath)) return { success: false, error: 'сервер не найден' };
     const meta = JSON.parse(fs.readFileSync(metaPath, 'utf-8'));
     const javaExec = await ensureJavaRuntime(meta.gameVersion, javaPath, getGameDirectory(gamePath), javaFlavor || 'graalvm');
-    const proc = spawn(javaExec, ['-Xms512M', `-Xmx${meta.ramMb || 2048}M`, '-jar', 'server.jar', 'nogui'], { cwd: dir });
+    const launchArgs = Array.isArray(meta.launchArgs) && meta.launchArgs.length ? meta.launchArgs : ['-jar', 'server.jar', 'nogui'];
+    const proc = spawn(javaExec, ['-Xms512M', `-Xmx${meta.ramMb || 2048}M`, ...launchArgs], { cwd: dir });
     runningServers[id] = { proc, dir };
     const sendLog = (chunk) => {
       const lines = chunk.toString().split(/\r?\n/).filter(Boolean);
