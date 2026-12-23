@@ -584,8 +584,10 @@ public final class JarvisHud {
         final int sw = mc.getWindow().getScaledWidth();
         final int sh = mc.getWindow().getScaledHeight();
 
-        // Ctrl+J или бой — шар не рисуем (голос и команды Джарвиса работают всегда)
-        if (!JarvisMod.CONFIG.showOrb || t < combatUntil) return;
+        // Ctrl+J или бой — шар не рисуем (голос и команды Джарвиса работают всегда);
+        // 0.12.8: если жива 3D-сфера из VertexCore (vcore 1.0.14+) — 2D-шар не рисуем,
+        // иначе на экране два Джарвиса (сфера + плоский шар)
+        if (!JarvisMod.CONFIG.showOrb || t < combatUntil || holo3dAlive()) return;
 
         // --- камера: глаза игрока + yaw/pitch ---
         double ex = mc.player.getEyePos().x;
@@ -706,6 +708,16 @@ public final class JarvisHud {
             if ((backMask & (1L << k)) != 0) continue;
             ctx.fill(satPx[k] - satSz[k], satPy[k] - satSz[k],
                     satPx[k] + satSz[k] + 1, satPy[k] + satSz[k] + 1, 0xFF66F2FF);
+        }
+    }
+
+    /** 3D-сфера из VertexCore (vcore 1.0.14+) жива? — свойство vertex.holo3d обновляет vcore каждый кадр. */
+    private static boolean holo3dAlive() {
+        try {
+            String v = System.getProperty("vertex.holo3d");
+            return v != null && System.currentTimeMillis() - Long.parseLong(v) < 600;
+        } catch (Throwable ignored) {
+            return false;
         }
     }
 

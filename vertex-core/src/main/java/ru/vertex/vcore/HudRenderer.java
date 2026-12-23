@@ -118,6 +118,7 @@ public final class HudRenderer {
     }
     static final int C_KEY_ON  = 0x99111827; // активная клавиша, полупрозрачная
     static final int C_KEY_OFF = 0x600A0E16; // стеклянный тёмный
+    static final int C_FILL    = 0x2E0A0E16; // 1.0.14: прозрачная заливка панелей (видно мир)
     static final int C_BAD     = 0xFFFF5470; // тревожный (пинг/прочность)
 
     private HudRenderer() {}
@@ -323,7 +324,7 @@ public final class HudRenderer {
         int x = (int) wd.cx, y = (int) wd.cy;
         panel(ctx, x, y, w, h, hover(wd));
         int ty = y + (h - 8) / 2;
-        textL(ctx, tr, lv[0] + " ", x + pad, ty, C_DIM);
+        textL(ctx, tr, lv[0] + " ", x + pad, ty, accent()); // 1.0.14: подпись в цвете темы
         textL(ctx, tr, lv[1], x + pad + lw, ty, C_TEXT);
         return h;
     }
@@ -364,14 +365,13 @@ public final class HudRenderer {
     }
 
     private static void panel(DrawContext ctx, int x, int y, int w, int h, boolean hovered) {
-        // при открытом меню все панели в "режиме редактирования": обводка акцентом (как в CM),
+        // 1.0.14: панели прозрачные, контур и подписи — в цвете темы (акцент VertexCore, вкладка «Вид»);
+        // при открытом меню все панели в «режиме редактирования»: обводка акцентом (как в CM),
         // подсказывая, что их можно тащить мышкой
-        int border;
-        if (hovered) border = accent();
-        else if (menuOpen) border = (accent() & 0x00FFFFFF) | 0x60000000;
-        else border = C_BORDER;
+        int border = (accent() & 0x00FFFFFF)
+                | (hovered ? 0xE8000000 : (menuOpen ? 0x50000000 : 0x88000000));
         ctx.fill(x - 1, y - 1, x + w + 1, y + h + 1, border);
-        ctx.fill(x, y, x + w, y + h, C_KEY_OFF);
+        ctx.fill(x, y, x + w, y + h, C_FILL);
     }
 
     // ================= Питомец (летающий предмет за курсором) =================
@@ -487,7 +487,9 @@ public final class HudRenderer {
     }
 
     private static void key(DrawContext ctx, TextRenderer tr, int x, int yy, int w, int h, String text, boolean on) {
-        ctx.fill(x - 1, yy - 1, x + w + 1, yy + h + 1, C_BORDER);
+        // 1.0.14: контуры клавиш тоже в цвете темы
+        ctx.fill(x - 1, yy - 1, x + w + 1, yy + h + 1,
+                on ? accent() : (accent() & 0x00FFFFFF) | 0x40000000);
         ctx.fill(x, yy, x + w, yy + h, on ? C_KEY_ON : C_KEY_OFF);
         int color = on ? accent() : C_DIM;
         textC(ctx, tr, text, x + w / 2, yy + (h - 8) / 2, color);
@@ -516,7 +518,7 @@ public final class HudRenderer {
         for (int i = 0; i < slots.length; i++) {
             ItemStack st = slots[i];
             int ix = x + 3 + i * (cell + pad * 2), iy = y + 3;
-            ctx.fill(ix - 1, iy - 1, ix + 17, iy + 17, C_BG);
+            ctx.fill(ix - 1, iy - 1, ix + 17, iy + 17, C_FILL); // 1.0.14: прозрачный слот
             try {
                 if (st != null && !st.isEmpty()) {
                     ctx.drawItem(st, ix, iy, 0);
