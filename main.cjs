@@ -8,7 +8,7 @@ const AdmZip = require('adm-zip');
 const { Client } = require('minecraft-launcher-core');
 const launcher = new Client();
 const crypto = require('crypto');
-const { execSync } = require('child_process');
+const { execSync, exec, spawn } = require('child_process');
 
 const { vanilla, fabric, quilt, forge, neoforge } = require('tomate-loaders');
 // ⬇️ ПОДКЛЮЧАЕМ НАШ МЕНЕДЖЕР СКИНОВ ⬇️
@@ -1565,6 +1565,220 @@ ipcMain.handle('server-favorites-remove', (_e, { address }) => {
     data.favorites = data.favorites.filter((f) => f.address !== address);
     fs.writeFileSync(getServersFilePath(), JSON.stringify(data, null, 2));
     return { success: true, favorites: data.favorites };
+  } catch (e) { return { success: false, error: String((e && e.message) || e) }; }
+});
+
+// ══════════════════ ЛОКАЛЬНЫЙ ХОСТИНГ СЕРВЕРОВ (фаза 19b) ══════════════════
+// Скачиваем jar ядра (Paper/Purpur/Vanilla/Fabric), создаём eula.txt,
+// server.properties и start.bat — и запускаем сервер с консолью прямо в лаунчере.
+
+const runningServers = {}; // id -> { proc, dir }
+
+function getLocalServersRoot(gamePath) {
+  return path.join(getGameDirectory(gamePath), 'local-servers');
+}
+
+async function httpsGetJson(url) {
+  const res = await fetch(url, { headers: { 'User-Agent': 'VertexLauncher/1.0.0' } });
+  if (!res.ok) throw new Error(`HTTP ${res.status} ← ${url}`);
+  return res.json();
+}
+
+async function resolveServerJarUrl(core, gameVersion) {
+  if (core === 'paper') {
+    // PaperMC Fill API v3 (v2 выключена — «sunset»).
+    const builds = await httpsGetJson(`https://fill.papermc.io/v3/projects/paper/versions/${encodeURIComponent(gameVersion)}/builds`);
+    if (!Array.isArray(builds) || !builds.length) throw new Error(`у Paper нет сборок для ${gameVersion}`);
+    const latest = builds.reduce((a, b) => ((b.id || 0) > (a.id || 0) ? b : a), builds[0]);
+    const url = latest?.downloads?.['server:default']?.url;
+    if (!url) throw new Error(`Paper ${gameVersion} build ${latest.id}: нет ссылки на jar`);
+    return { url, build: String(latest.id) };
+  }
+  if (core === 'purpur') {
+    const data = await httpsGetJson(`https://api.purpurmc.org/v2/purpur/${encodeURIComponent(gameVersion)}`);
+    const latest = data?.builds?.latest;
+    if (!latest) throw new Error(`у Purpur нет сборок для ${gameVersion}`);
+    return { url: `https://api.purpurmc.org/v2/purpur/${encodeURIComponent(gameVersion)}/${latest}/download`, build: String(latest) };
+  }
+  if (core === 'vanilla') {
+    const manifest = await httpsGetJson('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json');
+    const entry = (manifest.versions || []).find((v) => v.id === gameVersion);
+    if (!entry) throw new Error(`версия ${gameVersion} не найдена у Mojang`);
+    const vjson = await httpsGetJson(entry.url);
+    const url = vjson?.downloads?.server?.url;
+    if (!url) throw new Error(`у версии ${gameVersion} нет серверного jar`);
+    return { url, build: vjson.id || gameVersion };
+  }
+  if (core === 'fabric') {
+    const loaders = await httpsGetJson(`https://meta.fabricmc.net/v2/versions/loader/${encodeURIComponent(gameVersion)}`);
+    if (!Array.isArray(loaders) || !loaders.length) throw new Error(`Fabric Loader не поддерживает ${gameVersion}`);
+    const loaderVersion = loaders[0]?.loader?.version;
+    const installers = await httpsGetJson('https://meta.fabricmc.net/v2/versions/installer');
+    const installerVersion = (Array.isArray(installers) ? installers.find((i) => i.stable) || installers[0] : null)?.version;
+    if (!loaderVersion || !installerVersion) throw new Error('не удалось определить версии Fabric Loader/Installer');
+    return { url: `https://meta.fabricmc.net/v2/versions/loader/${encodeURIComponent(gameVersion)}/${loaderVersion}/${installerVersion}/server/jar`, build: `loader-${loaderVersion}` };
+  }
+  throw new Error(`неизвестное ядро: ${core}`);
+}
+
+const CORE_LABELS = { paper: 'Paper', purpur: 'Purpur', vanilla: 'Vanilla', fabric: 'Fabric' };
+
+ipcMain.handle('server-core-versions', async (_e, { core }) => {
+  try {
+    let versions = [];
+    if (core === 'paper') {
+      // Fill API v3: versions — объект {семейство: [версии]}, разворачиваем в плоский список.
+      const data = await httpsGetJson('https://fill.papermc.io/v3/projects/paper');
+      const families = data.versions || {};
+      versions = Object.values(families).flat()
+        .filter((v) => typeof v === 'string' && !/-rc\d+|-pre\d+$/i.test(v));
+    } else if (core === 'purpur') {
+      const data = await httpsGetJson('https://api.purpurmc.org/v2/purpur');
+      versions = (data.versions || []).slice().reverse();
+    } else if (core === 'vanilla') {
+      const data = await httpsGetJson('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json');
+      versions = (data.versions || []).filter((v) => v.type === 'release').slice(0, 60).map((v) => v.id);
+    } else if (core === 'fabric') {
+      const data = await httpsGetJson('https://meta.fabricmc.net/v2/versions/game');
+      versions = (data || []).filter((v) => v.stable).map((v) => v.version);
+    } else {
+      throw new Error(`неизвестное ядро: ${core}`);
+    }
+    return { success: true, versions };
+  } catch (e) {
+    return { success: false, versions: [], error: String((e && e.message) || e) };
+  }
+});
+
+ipcMain.handle('local-server-create', async (_e, { name, core, gameVersion, ramMb, gamePath, javaFlavor, javaPath }) => {
+  try {
+    const safeName = String(name || '').replace(/[^a-zA-Z0-9_а-яА-Я\- ]/g, '').trim() || 'MyServer';
+    const dir = path.join(getLocalServersRoot(gamePath), safeName);
+    if (fs.existsSync(path.join(dir, 'vertex-server.json'))) throw new Error(`сервер «${safeName}» уже создан`);
+    fs.mkdirSync(dir, { recursive: true });
+    console.log(`[BACKEND] [Host] Создание сервера ${CORE_LABELS[core] || core} ${gameVersion} → ${dir}`);
+    const { url, build } = await resolveServerJarUrl(core, gameVersion);
+    await downloadFile(url, path.join(dir, 'server.jar'));
+    // eula.txt — автоматически принимаем (это пользовательский сервер)
+    fs.writeFileSync(path.join(dir, 'eula.txt'), '# Принято лаунчером VerteX\neula=true\n');
+    // server.properties: пиратский режим + MOTD
+    fs.writeFileSync(path.join(dir, 'server.properties'), [
+      `motd=${(name || safeName).trim()} — VerteX Server`,
+      'server-port=25565',
+      'online-mode=false',
+      'max-players=20',
+      'view-distance=8',
+      'spawn-protection=0',
+      '',
+    ].join('\n'));
+    // Java под версию MC — та же логика, что у игры (GraalVM/Temurin, авто-установка).
+    const javaExec = await ensureJavaRuntime(gameVersion, javaPath, getGameDirectory(gamePath), javaFlavor || 'graalvm');
+    const ram = Math.max(512, parseInt(ramMb, 10) || 2048);
+    const bat = [
+      '@echo off',
+      `title ${safeName} — Minecraft ${CORE_LABELS[core] || core} ${gameVersion}`,
+      'cd /d "%~dp0"',
+      `"${javaExec}" -Xms512M -Xmx${ram}M -jar server.jar nogui`,
+      'pause',
+      '',
+    ].join('\r\n');
+    fs.writeFileSync(path.join(dir, 'start.bat'), bat);
+    const meta = {
+      name: safeName, core, coreLabel: CORE_LABELS[core] || core, gameVersion, build,
+      ramMb: ram, java: javaExec, createdAt: new Date().toISOString(),
+    };
+    fs.writeFileSync(path.join(dir, 'vertex-server.json'), JSON.stringify(meta, null, 2));
+    console.log(`[BACKEND] [Host] ✅ Сервер «${safeName}» создан: eula=true, start.bat готов (Java: ${javaExec})`);
+    return { success: true, dir, meta };
+  } catch (e) {
+    return { success: false, error: String((e && e.message) || e) };
+  }
+});
+
+ipcMain.handle('local-server-list', async (_e, { gamePath }) => {
+  try {
+    const root = getLocalServersRoot(gamePath);
+    const list = [];
+    if (fs.existsSync(root)) {
+      for (const dir of fs.readdirSync(root)) {
+        const metaPath = path.join(root, dir, 'vertex-server.json');
+        if (fs.existsSync(metaPath)) {
+          try {
+            const meta = JSON.parse(fs.readFileSync(metaPath, 'utf-8'));
+            list.push({ id: dir, ...meta, running: !!runningServers[dir] });
+          } catch (_) {}
+        }
+      }
+    }
+    return { success: true, servers: list };
+  } catch (e) { return { success: false, servers: [], error: String((e && e.message) || e) }; }
+});
+
+ipcMain.handle('local-server-start', async (_e, { id, gamePath, javaFlavor, javaPath }) => {
+  try {
+    if (runningServers[id]) return { success: false, error: 'сервер уже запущен' };
+    const dir = path.join(getLocalServersRoot(gamePath), id);
+    const metaPath = path.join(dir, 'vertex-server.json');
+    if (!fs.existsSync(metaPath)) return { success: false, error: 'сервер не найден' };
+    const meta = JSON.parse(fs.readFileSync(metaPath, 'utf-8'));
+    const javaExec = await ensureJavaRuntime(meta.gameVersion, javaPath, getGameDirectory(gamePath), javaFlavor || 'graalvm');
+    const proc = spawn(javaExec, ['-Xms512M', `-Xmx${meta.ramMb || 2048}M`, '-jar', 'server.jar', 'nogui'], { cwd: dir });
+    runningServers[id] = { proc, dir };
+    const sendLog = (chunk) => {
+      const lines = chunk.toString().split(/\r?\n/).filter(Boolean);
+      for (const line of lines) {
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('local-server-log', { id, line });
+      }
+    };
+    proc.stdout.on('data', sendLog);
+    proc.stderr.on('data', sendLog);
+    proc.on('close', (code) => {
+      delete runningServers[id];
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('local-server-status', { id, running: false, code });
+    });
+    console.log(`[BACKEND] [Host] Сервер «${id}» запущен (pid ${proc.pid})`);
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('local-server-status', { id, running: true });
+    return { success: true, pid: proc.pid };
+  } catch (e) { return { success: false, error: String((e && e.message) || e) }; }
+});
+
+ipcMain.handle('local-server-stop', async (_e, { id }) => {
+  try {
+    const r = runningServers[id];
+    if (!r) return { success: false, error: 'сервер не запущен' };
+    if (process.platform === 'win32') {
+      await new Promise((resolve) => exec(`taskkill /pid ${r.proc.pid} /T /F`, () => resolve()));
+    } else {
+      r.proc.kill('SIGTERM');
+    }
+    return { success: true };
+  } catch (e) { return { success: false, error: String((e && e.message) || e) }; }
+});
+
+ipcMain.handle('local-server-command', (_e, { id, command }) => {
+  const r = runningServers[id];
+  if (!r || !r.proc.stdin.writable) return { success: false, error: 'сервер не запущен' };
+  r.proc.stdin.write(String(command) + '\n');
+  return { success: true };
+});
+
+ipcMain.handle('local-server-open-folder', async (_e, { id, gamePath }) => {
+  const dir = path.join(getLocalServersRoot(gamePath), id);
+  if (fs.existsSync(dir)) await shell.openPath(dir);
+  return { success: true };
+});
+
+ipcMain.handle('local-server-delete', async (_e, { id, gamePath }) => {
+  try {
+    const dir = path.join(getLocalServersRoot(gamePath), id);
+    if (runningServers[id]) return { success: false, error: 'сначала остановите сервер' };
+    if (!fs.existsSync(dir)) return { success: true };
+    // страховка: удаляем только внутри local-servers
+    if (path.resolve(dir).startsWith(path.resolve(getLocalServersRoot(gamePath)))) {
+      fs.rmSync(dir, { recursive: true, force: true });
+      return { success: true };
+    }
+    return { success: false, error: 'неверный путь' };
   } catch (e) { return { success: false, error: String((e && e.message) || e) }; }
 });
 

@@ -22,6 +22,7 @@ import {
   Bot,
   Gauge,
   Globe,
+  Server,
 } from 'lucide-react';
 import type { ViewKey } from '@/types';
 
@@ -162,6 +163,7 @@ export function Sidebar({ activeView, onViewChange, auth, mobileOpen, onMobileCl
     { key: 'jarvis', label: 'JARVIS', icon: Bot },
     { key: 'optimizer', label: 'Оптимизатор', icon: Gauge },
     { key: 'servers', label: 'Серверы', icon: Globe },
+    { key: 'host', label: 'Свой сервер', icon: Server },
   ];
 
   if (showAdmin) {
