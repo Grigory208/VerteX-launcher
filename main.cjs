@@ -1234,6 +1234,149 @@ ipcMain.handle('write-vcore-config', async (event, { gamePath, content }) => {
   }
 });
 
+// ══════════════════ МОД-ОПТИМИЗАТОР (фаза 18) ══════════════════
+// Скан папки mods/: ищем известные моды-оптимизаторы, дубли и мусор.
+// apply: качает недостающие рекомендованные моды с Modrinth (или распаковывает из resources/optimizer-cache).
+// restore: откатывает то, что оптимизатор добавил (манифест vertex-optimizer-backup.json).
+
+const OPTIMIZER_RULES_PATH = path.join(__dirname, 'resources', 'optimizer-rules.json');
+const optimizerRuleCache = { at: 0, rules: null };
+
+function loadOptimizerRules() {
+  const now = Date.now();
+  if (optimizerRuleCache.rules && now - optimizerRuleCache.at < 10 * 60 * 1000) return optimizerRuleCache.rules;
+  try {
+    const raw = fs.readFileSync(OPTIMIZER_RULES_PATH, 'utf-8');
+    const parsed = JSON.parse(raw);
+    optimizerRuleCache.rules = parsed;
+    optimizerRuleCache.at = now;
+    return parsed;
+  } catch (e) {
+    console.error('[BACKEND] [Optimizer] Не удалось прочитать optimizer-rules.json:', e.message);
+    return { performance: [], graphics: [], utility: [], hud: [] };
+  }
+}
+
+function getOptimizerBackupPath(gamePath) {
+  return path.join(getGameDirectory(gamePath), 'vertex-optimizer-backup.json');
+}
+
+function readOptimizerBackup(gamePath) {
+  try {
+    const p = getOptimizerBackupPath(gamePath);
+    if (fs.existsSync(p)) return JSON.parse(fs.readFileSync(p, 'utf-8'));
+  } catch (_) {}
+  return { installed: [] };
+}
+
+function writeOptimizerBackup(gamePath, data) {
+  try { fs.writeFileSync(getOptimizerBackupPath(gamePath), JSON.stringify(data, null, 2)); } catch (_) {}
+}
+
+ipcMain.handle('optimizer-scan', async (event, { gamePath }) => {
+  try {
+    const gameDirectory = getGameDirectory(gamePath);
+    const modsDir = path.join(gameDirectory, 'mods');
+    if (!fs.existsSync(modsDir)) return { success: true, files: [], found: [], missing: [], duplicates: [], unknownCount: 0, backup: [] };
+    const rules = loadOptimizerRules();
+    const allRules = [...(rules.performance || []), ...(rules.graphics || []), ...(rules.utility || []), ...(rules.hud || [])];
+    const files = fs.readdirSync(modsDir).filter((f) => f.toLowerCase().endsWith('.jar'));
+    const lower = files.map((f) => f.toLowerCase());
+    const found = [];
+    const duplicates = [];
+    const knownHit = new Set();
+    for (const rule of allRules) {
+      const matches = [];
+      files.forEach((f, i) => {
+        if (rule.known_files.some((k) => lower[i].includes(k))) matches.push(f);
+      });
+      if (matches.length > 0) {
+        knownHit.add(matches[0].toLowerCase());
+        found.push({ slug: rule.slug, name: rule.name, category: rules.performance?.some((r) => r.slug === rule.slug) ? 'performance' : rules.utility?.some((r) => r.slug === rule.slug) ? 'utility' : rules.hud?.some((r) => r.slug === rule.slug) ? 'hud' : 'graphics', file: matches[0] });
+        if (matches.length > 1) duplicates.push({ slug: rule.slug, name: rule.name, files: matches });
+      }
+    }
+    // Дубли по «общему имени без версии»: fibertools-2.1.jar vs fibertools-2.2.jar
+    const normalize = (f) => f.toLowerCase().replace(/\.jar$/, '').replace(/[-_+ ]?v?\d+(\.\d+)+.*$/, '').replace(/[-_+ ]+$/, '');
+    const byBase = {};
+    files.forEach((f) => { const b = normalize(f); (byBase[b] = byBase[b] || []).push(f); });
+    for (const [base, list] of Object.entries(byBase)) {
+      if (list.length > 1 && !list.some((f) => knownHit.has(f.toLowerCase()))) duplicates.push({ slug: base, name: base, files: list });
+    }
+    const foundSlugs = new Set(found.map((m) => m.slug));
+    const missing = (rules.performance || []).filter((r) => !foundSlugs.has(r.slug)).map((r) => ({ modrinth_id: r.modrinth_id, slug: r.slug, name: r.name, why: r.why }));
+    return {
+      success: true,
+      modsDir,
+      files,
+      found,
+      missing,
+      duplicates,
+      unknownCount: files.filter((f) => !knownHit.has(f.toLowerCase())).length,
+      backup: readOptimizerBackup(gamePath).installed || [],
+    };
+  } catch (e) { return { success: false, error: String((e && e.message) || e) }; }
+});
+
+ipcMain.handle('optimizer-apply', async (event, { gamePath, mcVersion, loader, slugs }) => {
+  try {
+    const gameDirectory = getGameDirectory(gamePath);
+    const modsDir = path.join(gameDirectory, 'mods');
+    if (!fs.existsSync(modsDir)) fs.mkdirSync(modsDir, { recursive: true });
+    const rules = loadOptimizerRules();
+    const allRules = [...(rules.performance || []), ...(rules.graphics || []), ...(rules.utility || []), ...(rules.hud || [])];
+    const want = (slugs && slugs.length ? slugs : rules.performance.map((r) => r.slug));
+    const wantedRules = allRules.filter((r) => want.includes(r.slug));
+    if (!mcVersion) throw new Error('Не указана версия Minecraft');
+    const backup = readOptimizerBackup(gamePath);
+    const installed = [];
+    const failed = [];
+    for (const rule of wantedRules) {
+      try {
+        const loaders = loader === 'any' ? ['fabric', 'forge', 'quilt', 'neoforge'] : [loader];
+        const query = new URLSearchParams({ loaders: JSON.stringify(loaders), game_versions: JSON.stringify([mcVersion]) });
+        const res = await fetch(`https://api.modrinth.com/v2/project/${rule.modrinth_id}/version?${query}`, { headers: { 'User-Agent': 'VertexLauncher/1.0.0' } });
+        if (!res.ok) { failed.push({ slug: rule.slug, error: `Modrinth HTTP ${res.status}` }); continue; }
+        const versions = await res.json();
+        if (!versions.length || !versions[0].files.length) { failed.push({ slug: rule.slug, error: 'нет сборки под эту версию/загрузчик' }); continue; }
+        const file = versions[0].files.find((f) => f.primary) || versions[0].files[0];
+        const dest = path.join(modsDir, file.filename);
+        await downloadFile(file.url, dest);
+        installed.push({ slug: rule.slug, name: rule.name, file: file.filename, version_id: versions[0].id, installed_at: new Date().toISOString() });
+        console.log(`[BACKEND] [Optimizer] ✅ ${rule.name} → ${file.filename}`);
+      } catch (e) {
+        failed.push({ slug: rule.slug, error: e.message });
+      }
+    }
+    // Дедуп + сохранение манифеста для отката.
+    const byFile = new Map((backup.installed || []).map((i) => [i.file, i]));
+    installed.forEach((i) => byFile.set(i.file, i));
+    backup.installed = [...byFile.values()];
+    backup.lastApply = { at: new Date().toISOString(), mcVersion, loader };
+    writeOptimizerBackup(gamePath, backup);
+    console.log(`[BACKEND] [Optimizer] Установлено: ${installed.length}, сбоев: ${failed.length}`);
+    return { success: failed.length === 0, installed, failed };
+  } catch (e) { return { success: false, error: String((e && e.message) || e) }; }
+});
+
+ipcMain.handle('optimizer-restore', async (event, { gamePath }) => {
+  try {
+    const gameDirectory = getGameDirectory(gamePath);
+    const modsDir = path.join(gameDirectory, 'mods');
+    const backup = readOptimizerBackup(gamePath);
+    const removed = [];
+    for (const item of backup.installed || []) {
+      try {
+        const p = path.join(modsDir, item.file);
+        if (fs.existsSync(p)) { fs.unlinkSync(p); removed.push(item.file); }
+      } catch (_) {}
+    }
+    writeOptimizerBackup(gamePath, { installed: [] });
+    console.log(`[BACKEND] [Optimizer] Откат: удалено ${removed.length} мод(ов).`);
+    return { success: true, removed };
+  } catch (e) { return { success: false, error: String((e && e.message) || e) }; }
+});
+
 ipcMain.handle('get-launcher-settings', () => readSettingsFile());
 ipcMain.handle('save-launcher-settings', (_e, s) => { writeSettingsFile(s); });
 ipcMain.handle('choose-game-folder', async () => {

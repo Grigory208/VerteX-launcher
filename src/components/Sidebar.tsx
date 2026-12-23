@@ -20,6 +20,7 @@ import {
   Shirt,
   KeyRound,
   Bot,
+  Gauge,
 } from 'lucide-react';
 import type { ViewKey } from '@/types';
 
@@ -158,6 +159,7 @@ export function Sidebar({ activeView, onViewChange, auth, mobileOpen, onMobileCl
     { key: 'versions', label: 'Версии MC', icon: Layers },
     { key: 'import', label: 'Импорт сборки', icon: FolderUp },
     { key: 'jarvis', label: 'JARVIS', icon: Bot },
+    { key: 'optimizer', label: 'Оптимизатор', icon: Gauge },
   ];
 
   if (showAdmin) {

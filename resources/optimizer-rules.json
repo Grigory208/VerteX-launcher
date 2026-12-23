@@ -1,0 +1,35 @@
+{
+  "_comment": "VerteX Мод-Оптимизатор — база правил. Каждая запись: id мода на Modrinth + известные имена файлов + роль. scanKnown=false для 'общих' модов (fabric-api и т.п.), которые не считаем проблемой.",
+  "version": 1,
+  "performance": [
+    { "modrinth_id": "AANobbMI", "slug": "sodium", "name": "Sodium", "known_files": ["sodium-", "rubidium"], "why": "Главный FPS-буст: переписанный рендер. Даёт +50-400% кадров." },
+    { "modrinth_id": "gvQqBUqZ", "slug": "lithium", "name": "Lithium", "known_files": ["lithium-", "rubidium-extra", "phosphor"], "why": "Оптимизация игровой логики (мобы, физика, мир) — не меняет геймплей." },
+    { "modrinth_id": "n6PXGAoM", "slug": "ferritecore", "name": "FerriteCore", "known_files": ["ferritecore", "ferrite-core"], "why": "Срезает потребление RAM в 2-3 раза. Обязателен для слабых ПК." },
+    { "modrinth_id": "NNAgCjsB", "slug": "entityculling", "name": "EntityCulling", "known_files": ["entityculling", "entity-culling"], "why": "Не рендерит мобов/сущности за стенами." },
+    { "modrinth_id": "uLdw7DWm", "slug": "immediatelyfast", "name": "ImmediatelyFast", "known_files": ["immediatelyfast", "immediatelyfast-"], "why": "Ускоряет отрисовку HUD, интерфейсов, текста." },
+    { "modrinth_id": "nmDcBGRa", "slug": "modernfix", "name": "ModernFix", "known_files": ["modernfix"], "why": "Быстрее загрузка игры и мира, меньше лагов на слабых ПК." },
+    { "modrinth_id": "h8HMmZ8Q", "slug": "badoptimizations", "name": "BadOptimizations", "known_files": ["badoptimizations", "bad-optimizations"], "why": "Микрооптимизации логики — заметно на слабом железе." },
+    { "modrinth_id": "rUH4897f", "slug": "memoryleakfix", "name": "MemoryLeakFix", "known_files": ["memoryleakfix"], "why": "Чинит утечки памяти ванильной игры." },
+    { "modrinth_id": "GoMy7Tzs", "slug": "moreculling", "name": "MoreCulling", "known_files": ["moreculling"], "why": "Не рендерит невидимые грани блоков (листва, стекло)." },
+    { "modrinth_id": "tYGCkH8a", "slug": "c2me", "name": "C2ME", "known_files": ["c2me"], "why": "Многопоточная генерация мира — быстрее чанки." },
+    { "modrinth_id": "LQ3ChY6j", "slug": "dynamic-fps", "name": "Dynamic FPS", "known_files": ["dynamic_fps", "dynamic-fps"], "why": "Снижает FPS в свёрнутом окне — меньше нагрев/жор." }
+  ],
+  "graphics": [
+    { "modrinth_id": "YZz52jzk", "slug": "sodium-extra", "name": "Sodium Extra", "known_files": ["sodium-extra"], "why": "Дополнительные настройки графики для Sodium (плюшки ванильных настроек)." },
+    { "modrinth_id": "Bb53xteZ", "slug": "reeses-sodium-options", "name": "Reese's Sodium Options", "known_files": ["reeses_sodium_options", "reeses-sodium-options"], "why": "Удобный экран настроек видео для Sodium." },
+    { "modrinth_id": "mYl4v0lm", "slug": "sodium-shadowy-path-beams", "name": "—", "known_files": [], "why": "", "hidden": true }
+  ],
+  "utility": [
+    { "modrinth_id": "P7dR8mSH", "slug": "fabric-api", "name": "Fabric API", "known_files": ["fabric-api", "fabric-api-"], "why": "Библиотека-основа: без неё не работают 90% Fabric-модов. Никогда не удалять!" },
+    { "modrinth_id": "mOgUt4GM", "slug": "modmenu", "name": "Mod Menu", "known_files": ["modmenu"], "why": "Кнопка «Моды» в меню игры — видно, что реально установлено." },
+    { "modrinth_id": "9s6osm5g", "slug": "cloth-config", "name": "Cloth Config API", "known_files": ["cloth-config", "cloth_config"], "why": "Библиотека настроек для многих модов (Dynamic FPS её просит)." },
+    { "modrinth_id": "1eAoo2KR", "slug": "yacl", "name": "YetAnotherConfigLib", "known_files": ["yetanotherconfiglib", "yacl"], "why": "Современная библиотека настроек для новых модов." },
+    { "modrinth_id": "ordsPwcF", "slug": "architectury", "name": "Architectury API", "known_files": ["architectury"], "why": "Мост между Fabric/Forge — нужен части модов." },
+    { "modrinth_id": "hvFnDODn", "slug": "roughly-enough-items", "name": "Roughly Enough Items", "known_files": ["roughlyenoughitems", "roughly-enough-items", "jei"], "why": "Просмотр рецептов/предметов — как JEI в Forge." }
+  ],
+  "hud": [
+    { "modrinth_id": "1bokaNcj", "slug": "xaeros-minimap", "name": "Xaero's Minimap", "known_files": ["xaerosminimap", "xaero-minimap", "xaeros_minimap"], "why": "Миникарта. Разрешена почти на всех серверах, не даёт преимуществ в PvP-зонах." },
+    { "modrinth_id": "NcUtCpym", "slug": "xaeros-world-map", "name": "Xaero's World Map", "known_files": ["xaerosworldmap", "xaero-world-map", "xaeros_world_map"], "why": "Карта мира в полный экран. Пара к Xaero's Minimap." },
+    { "modrinth_id": "bUUMKt2e", "slug": "apple-skin", "name": "AppleSkin", "known_files": ["appleskin", "apple-skin"], "why": "Показывает насыщение и питательность еды — чистый HUD." }
+  ]
+}
