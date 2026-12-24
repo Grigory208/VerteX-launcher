@@ -69,4 +69,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('update-status', handler);
     return () => ipcRenderer.removeListener('update-status', handler);
   },
+  clientStatus: (gamePath) => ipcRenderer.invoke('client-status', gamePath),
+  clientInstall: (gamePath) => ipcRenderer.invoke('client-install', gamePath),
+  onClientLog: (callback) => {
+    const handler = (_e, data) => callback(data);
+    ipcRenderer.on('client-log', handler);
+    return () => ipcRenderer.removeListener('client-log', handler);
+  },
 });

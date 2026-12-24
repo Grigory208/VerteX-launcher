@@ -434,7 +434,7 @@ function getOfflineUUID(username) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-function downloadFileOnce(url, dest) {
+function downloadFileOnce(url, dest, onProgress) {
   return new Promise((resolve, reject) => {
     const file = fs.createWriteStream(dest);
     const follow = (u, redirects) => {
@@ -449,6 +449,14 @@ function downloadFileOnce(url, dest) {
           file.destroy(); fs.unlink(dest, () => {});
           return reject(new Error('HTTP ' + response.statusCode));
         }
+        // Прогресс скачивания (для больших файлов вроде бандла клиента)
+        let received = 0;
+        const total = parseInt(response.headers['content-length'], 10) || 0;
+        if (onProgress) onProgress(0, total);
+        response.on('data', (chunk) => {
+          received += chunk.length;
+          if (onProgress) onProgress(received, total);
+        });
         response.pipe(file);
       });
       // Обрыв «до/во время» TLS или долгая тишина — раньше падали с "socket disconnected before secure TLS connection was established".
@@ -462,11 +470,11 @@ function downloadFileOnce(url, dest) {
 }
 
 // Три попытки с паузой: один сетевой обрыв (TLS reset и т.п.) больше не срывает установку модпака.
-async function downloadFile(url, dest, attempts = 3) {
+async function downloadFile(url, dest, attempts = 3, onProgress) {
   let lastErr;
   for (let i = 1; i <= attempts; i++) {
     try {
-      await downloadFileOnce(url, dest);
+      await downloadFileOnce(url, dest, onProgress);
       return;
     } catch (e) {
       lastErr = e;
@@ -1962,6 +1970,115 @@ if (!gotTheLock) {
     }
   });
 }
+
+// ═════════════════════ VERTEX CLIENT (фирменный клиент = мод-пак из GitHub Releases) ═════════════════════
+// Один бандл на всё: Sodium/Lithium/феррит-ядро, HUD-моды, FancyMenu-меню, кэш ресурсов.
+// Распаковываем выборочно (mods/config/ресурспаки), чистим дубли и TLauncher-хлам, добавляем VertexJarvis.
+const CLIENT_BUNDLE = {
+  tag: 'test-client',
+  asset: 'default.zip',
+  url: 'https://github.com/Grigory208/VerteX-launcher/releases/download/test-client/default.zip',
+  mcVersion: '1.21.11',
+  loader: 'fabric',
+  loaderVersion: '0.16.5',
+};
+// Битые/дублирующие/чужие моды, которые НЕ кладём в клиент:
+// - fabric-api дважды (обычный + URL-encoded) — краш DuplicateModsFoundException;
+// - sodium 0.8.14-beta дублирует стабильный 0.8.13;
+// - tl_skin_cape — скины TLauncher, конфликтуют с нашим скин-мостом.
+const CLIENT_MOD_DROP = [
+  'fabric-api-0.141.6%2b1.21.11.jar',
+  'sodium-fabric-0.8.14-beta.2%2bmc1.21.11.jar',
+  'tl_skin_cape_fabric_1.21.11-1.38.jar',
+];
+const CLIENT_MARKER = 'vertex-client.json';
+
+function getClientRoot(gamePath) {
+  return path.join(getGameDirectory(gamePath), 'clients', 'vertex-client');
+}
+
+function sendClientLog(line) {
+  if (mainWindow && mainWindow.webContents) mainWindow.webContents.send('client-log', { line: String(line) });
+  console.log('[BACKEND] [Client]', line);
+}
+
+ipcMain.handle('client-status', (_e, gamePath) => {
+  const root = getClientRoot(gamePath);
+  const marker = path.join(root, CLIENT_MARKER);
+  if (!fs.existsSync(marker)) return { installed: false, root };
+  try {
+    const info = JSON.parse(fs.readFileSync(marker, 'utf-8'));
+    return { installed: true, root, ...info };
+  } catch (_) {
+    return { installed: false, root };
+  }
+});
+
+ipcMain.handle('client-install', async (_e, gamePath) => {
+  const root = getClientRoot(gamePath);
+  const bundlePath = path.join(app.getPath('userData'), 'vertex-client-bundle.zip');
+  const jarvisJar = path.join(__dirname, 'resources', 'jarvis', 'vertexjarvis-0.12.9.jar');
+  try {
+    fs.mkdirSync(root, { recursive: true });
+    sendClientLog('⬇️ Скачиваю бандл VerteX Client (~580 МБ)...');
+    await downloadFile(CLIENT_BUNDLE.url, bundlePath, 3, (received, total) => {
+      if (total > 0 && received % (20 * 1024 * 1024) < 65536) {
+        sendClientLog(`⬇️ ${(received / (1024 * 1024)).toFixed(0)} / ${(total / (1024 * 1024)).toFixed(0)} МБ`);
+      }
+    });
+    sendClientLog('📦 Распаковываю (это займёт минуту-другую)...');
+    const zip = new AdmZip(bundlePath);
+    const entries = zip.getEntries();
+    let installedMods = 0, skippedMods = 0;
+    // Каталоги и файлы, которые переносим из бандла (срезаем первый компонент пути)
+    const wantedDirs = ['mods', 'config', 'resourcepacks', 'shaderpacks'];
+    const wantedFiles = ['options.txt', 'optionsshaders.txt', 'servers.dat'];
+    for (const entry of entries) {
+      if (entry.isDirectory) continue;
+      const rel = entry.entryName.split('/').slice(1).join('/');
+      if (!rel || rel.includes('..')) continue;
+      const top = rel.split('/')[0];
+      const fileName = rel.split('/').pop().toLowerCase();
+      let target = null;
+      if (wantedDirs.includes(top)) {
+        target = path.join(root, rel);
+        if (top === 'mods') {
+          // пропускаем служебные скрытые (.fabric и т.п.) и моды из чёрного списка
+          const inner = rel.split('/')[1] || '';
+          if (inner.startsWith('.')) continue;
+          if (CLIENT_MOD_DROP.includes(fileName)) { skippedMods++; continue; }
+          installedMods++;
+        }
+      } else if (wantedFiles.includes(rel)) {
+        target = path.join(root, rel);
+      }
+      if (!target) continue;
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, entry.getData());
+    }
+    sendClientLog(`🧩 Модов установлено: ${installedMods}${skippedMods ? `, пропущено дублей/чужих: ${skippedMods}` : ''}`);
+    // VertexJarvis — фирменный ИИ-мод
+    if (fs.existsSync(jarvisJar)) {
+      fs.mkdirSync(path.join(root, 'mods'), { recursive: true });
+      fs.copyFileSync(jarvisJar, path.join(root, 'mods', path.basename(jarvisJar)));
+      sendClientLog('🤖 VertexJarvis добавлен в клиент');
+    }
+    fs.writeFileSync(path.join(root, CLIENT_MARKER), JSON.stringify({
+      tag: CLIENT_BUNDLE.tag,
+      mcVersion: CLIENT_BUNDLE.mcVersion,
+      loader: CLIENT_BUNDLE.loader,
+      installedAt: new Date().toISOString(),
+    }, null, 2));
+    sendClientLog('✅ VerteX Client готов! Можно играть.');
+    return { ok: true, root, mcVersion: CLIENT_BUNDLE.mcVersion, loader: CLIENT_BUNDLE.loader, loaderVersion: CLIENT_BUNDLE.loaderVersion };
+  } catch (err) {
+    sendClientLog(`❌ Ошибка установки: ${err.message}`);
+    throw err;
+  } finally {
+    try { fs.unlinkSync(bundlePath); } catch (_) {}
+  }
+});
+
 
 // ═══════════════════ АВТООБНОВЛЕНИЕ ЛАУНЧЕРА (GitHub Releases) ═══════════════════
 // electron-updater: на старте проверяем последний релиз GitHub, качаем по кнопке,

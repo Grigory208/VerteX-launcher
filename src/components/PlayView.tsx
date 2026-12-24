@@ -4,7 +4,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useInstalledVersions } from '@/hooks/useInstalledVersions';
 import type { Client, Modpack } from '@/types';
 import {
-  Play, Settings2, Cpu, MemoryStick, HardDrive, Monitor, CheckCircle2, Download, Info, AlertTriangle, Layers, Package, RefreshCw, FolderUp, Trash2, ChevronDown, Sparkles
+  Play, Settings2, Cpu, MemoryStick, HardDrive, Monitor, CheckCircle2, Download, Info, AlertTriangle, Layers, Package, RefreshCw, FolderUp, Trash2, ChevronDown, Sparkles, Rocket
 } from 'lucide-react';
 import { SettingsModal } from '@/components/SettingsModal';
 import { errorExplainPrompt } from '@/lib/jarvis/kb';
@@ -70,12 +70,36 @@ export function PlayView({ auth, onInstalledChange }: PlayViewProps) {
   const [isVersionsOpen, setIsVersionsOpen] = useState(false);
   const [isBuildsOpen, setIsBuildsOpen] = useState(false);
 
+  // ── VerteX Client (фирменный клиент одним бандлом) ──
+  const [clientMode, setClientMode] = useState(false);
+  const [clientInfo, setClientInfo] = useState<any>(null);
+  const [clientBusy, setClientBusy] = useState(false);
+  const [clientLogs, setClientLogs] = useState<string[]>([]);
+
   useEffect(() => {
     const api = (window as unknown as { electronAPI?: { getHardwareInfo: () => Promise<HardwareInfo> } }).electronAPI;
     if (api?.getHardwareInfo) {
       api.getHardwareInfo().then(setHardware).catch(() => setHardware({ cpu: 'Недоступно', ram: 'Недоступно', disk: 'Недоступно', gpu: 'Недоступно' }));
     }
   }, []);
+
+  useEffect(() => {
+    const api = (window as any).electronAPI;
+    if (!api?.clientStatus) return;
+    const settings = readLauncherSettings();
+    api.clientStatus(settings.gamePath).then(setClientInfo).catch(() => {});
+  }, [refreshKey]);
+
+  // Лог установки клиента (подписка с корректной отпиской!)
+  useEffect(() => {
+    const api = (window as any).electronAPI;
+    if (!api?.onClientLog || !clientBusy) return;
+    const off = api.onClientLog((data: any) => {
+      const line = typeof data === 'string' ? data : data?.line;
+      if (line) setClientLogs(prev => [...prev.slice(-40), String(line)]);
+    });
+    return typeof off === 'function' ? off : undefined;
+  }, [clientBusy]);
 
   const syncWithDisk = useCallback(async () => {
     const settings = readLauncherSettings();
@@ -307,6 +331,77 @@ export function PlayView({ auth, onInstalledChange }: PlayViewProps) {
     }
   };
 
+  const handleClientPlay = async () => {
+    setLaunching(true);
+    setLaunched(false);
+    setLaunchError('');
+
+    try {
+      const api = (window as any).electronAPI;
+      const settings = readLauncherSettings();
+
+      // 1. Клиент не установлен — ставим (тут же показываем прогресс из client-log)
+      let info = clientInfo;
+      if (!info?.installed) {
+        setClientBusy(true);
+        setClientLogs([]);
+        try {
+          const res = await api.clientInstall(settings.gamePath);
+          info = { installed: true, ...res };
+          setClientInfo(info);
+        } finally {
+          setClientBusy(false);
+        }
+      }
+      if (!info?.root) throw new Error('не удалось определить папку VerteX Client');
+
+      // 2. Скин игрока (ресурсупаковка собирается в main.cjs)
+      let skinUrl: string | undefined = undefined;
+      if (auth.session) {
+        try {
+          const { data: skinRow } = await supabase
+            .from('skins')
+            .select('skin_url')
+            .eq('user_id', auth.session.user.id)
+            .eq('active', true)
+            .maybeSingle();
+          skinUrl = skinRow?.skin_url ?? undefined;
+        } catch { /* нет скина — стартует дефолтный */ }
+      }
+
+      // 3. Запуск: корень игры = папка клиента (изолированные mods/config/ресурспаки)
+      const result = await api.launchMinecraft({
+        version: info.mcVersion || '1.21.11',
+        username: displayName,
+        memory: settings.memoryMb || 4096,
+        loader: 'fabric',
+        loaderVersion: info.loaderVersion || '0.16.5',
+        javaPath: settings.javaPath,
+        javaFlavor: settings.javaFlavor || 'graalvm',
+        javaArgs: settings.javaArgs,
+        gamePath: info.root,
+        skinUrl,
+      });
+
+      if (result.success) {
+        setLaunched(true);
+        setTimeout(() => setLaunched(false), 5000);
+      } else {
+        const errMsg = result.error ?? 'Не удалось запустить VerteX Client';
+        setLaunchError(errMsg);
+        try { sessionStorage.setItem('jarvis-pending-error', errorExplainPrompt(errMsg)); }
+        catch { /* sessionStorage может быть недоступен */ }
+      }
+    } catch (err: any) {
+      const errMsg = err.message || 'Ошибка запуска VerteX Client';
+      setLaunchError(errMsg);
+      try { sessionStorage.setItem('jarvis-pending-error', errorExplainPrompt(errMsg)); }
+      catch { /* sessionStorage может быть недоступен */ }
+    } finally {
+      setLaunching(false);
+    }
+  };
+
   const handlePlay = async () => {
     setLaunching(true);
     setLaunched(false);
@@ -446,6 +541,38 @@ export function PlayView({ auth, onInstalledChange }: PlayViewProps) {
                 </div>
               </div>
 
+              {/* Фирменный VerteX Client: один бандл = Fabric + оптимизация + HUD + Jarvis */}
+              <div className="mb-6 flex items-center justify-center gap-3">
+                <button
+                  onClick={() => setClientMode(v => !v)}
+                  className={`flex items-center gap-2.5 px-5 py-2.5 rounded-xl border text-sm font-bold transition-all ${clientMode ? 'bg-launcher-primary/15 border-launcher-primary/50 text-launcher-primary' : 'bg-launcher-surface border-launcher-border text-launcher-muted hover:text-launcher-text'}`}
+                  title="Фирменный клиент VerteX: Fabric 1.21.11 + Sodium/Lithium + HUD-моды + FancyMenu + VertexJarvis"
+                >
+                  <Rocket className="w-4 h-4" />
+                  VerteX Client
+                  <span className={`w-9 h-5 rounded-full relative transition-colors ${clientMode ? 'bg-launcher-primary' : 'bg-launcher-border'}`}>
+                    <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white transition-all ${clientMode ? 'left-4' : 'left-0.5'}`} />
+                  </span>
+                </button>
+                {clientInfo?.installed && (
+                  <span className="flex items-center gap-1.5 text-xs text-launcher-primary"><CheckCircle2 className="w-4 h-4" /> установлен ({clientInfo.mcVersion || '1.21.11'})</span>
+                )}
+              </div>
+
+              {clientMode && (
+                <div className="mb-6 max-w-md text-center animate-fade-in">
+                  <p className="text-xs text-launcher-muted">
+                    Fabric 1.21.11 · Sodium + Lithium · HUD-моды · FancyMenu-меню · VertexJarvis · ~970 МБ
+                  </p>
+                  {clientBusy && (
+                    <div className="mt-3 px-4 py-3 rounded-lg bg-launcher-surface border border-launcher-border text-left max-h-32 overflow-y-auto scrollbar-thin">
+                      {clientLogs.length === 0 && <p className="text-xs text-launcher-muted">Подготовка...</p>}
+                      {clientLogs.map((l, i) => <p key={i} className="text-xs text-launcher-text/80 font-mono leading-5">{l}</p>)}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="w-full max-w-md mb-8 relative">
                 {activeTab === 'versions' ? (
                   hasInstalledMcVersion ? (
@@ -570,7 +697,11 @@ export function PlayView({ auth, onInstalledChange }: PlayViewProps) {
                 </div>
               )}
 
-              {activeTab === 'builds' && selectedClient && !isInstalled ? (
+              {clientMode ? (
+                <button onClick={handleClientPlay} disabled={launching || clientBusy} className={`relative px-16 py-6 rounded-2xl font-display font-bold text-2xl transition-all duration-300 ${launched ? 'bg-launcher-accent text-white scale-95' : (launching || clientBusy) ? 'bg-launcher-warning text-launcher-bg cursor-wait' : 'bg-launcher-primary text-launcher-bg hover:scale-105 animate-pulse-glow'}`}>
+                  {launched ? (<span className="flex items-center gap-3"><CheckCircle2 className="w-7 h-7" /> ЗАПУЩЕНО</span>) : (launching || clientBusy) ? (<span className="flex items-center gap-3"><div className="w-6 h-6 border-2 border-launcher-bg/30 border-t-launcher-bg rounded-full animate-spin" /> {clientBusy ? 'УСТАНОВКА КЛИЕНТА...' : 'ПОДГОТОВКА...'}</span>) : (<span className="flex items-center gap-3"><Rocket className="w-7 h-7" /> ИГРАТЬ ЧЕРЕЗ VERTEX CLIENT</span>)}
+                </button>
+              ) : activeTab === 'builds' && selectedClient && !isInstalled ? (
                 <button onClick={handleDownloadBuild} disabled={downloading} className="relative px-20 py-6 rounded-2xl font-display font-bold text-2xl transition-all duration-300 bg-launcher-primary text-launcher-bg hover:scale-105 animate-pulse-glow disabled:opacity-70 disabled:cursor-wait">
                   {downloading ? (<span className="flex items-center gap-3"><div className="w-6 h-6 border-2 border-launcher-bg/30 border-t-launcher-bg rounded-full animate-spin" /> СКАЧИВАНИЕ...</span>) : (<span className="flex items-center gap-3"><Download className="w-7 h-7" /> СКАЧАТЬ</span>)}
                 </button>
