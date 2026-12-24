@@ -8,9 +8,15 @@ import { ModpackEditorView } from '@/components/ModpackEditorView';
 import { VersionsView } from '@/components/VersionsView';
 import { ImportView } from '@/components/ImportView';
 import { AdminView } from '@/components/AdminView';
+import { JarvisView } from '@/components/JarvisView';
+import { OptimizerView } from '@/components/OptimizerView';
+import { ServersView } from '@/components/ServersView';
+import { HostView } from '@/components/HostView';
 import { EditorToolbar } from '@/components/EditorToolbar';
 import { EditToggleButton } from '@/components/EditToggleButton';
 import { EditorOverlay } from '@/components/EditorOverlay';
+import { UpdateBanner } from '@/components/UpdateBanner';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { EditorProvider, useEditor } from '@/hooks/useEditor';
 import { useAuth } from '@/hooks/useAuth';
 import { useInstalledVersions } from '@/hooks/useInstalledVersions';
@@ -42,6 +48,13 @@ function AppContent() {
     return () => window.removeEventListener('navigate-to-modpacks', handler);
   }, []);
 
+  // Мост ошибок запуска: PlayView → вкладка JARVIS (объяснение ошибки).
+  useEffect(() => {
+    const nav = () => setActiveView('jarvis');
+    window.addEventListener('jarvis-explain-error', nav);
+    return () => window.removeEventListener('jarvis-explain-error', nav);
+  }, []);
+
   return (
     <div className="h-screen w-screen flex bg-launcher-bg text-launcher-text overflow-hidden relative">
       <div className={`flex w-full h-full transition-all duration-300 ${editMode ? 'scale-[0.96] opacity-50 grayscale-[30%]' : ''}`}>
@@ -61,19 +74,26 @@ function AppContent() {
             <Menu className="w-5 h-5" />
           </button>
 
-          {effectiveView === 'play' && <PlayView key={`play-${refreshKey}`} auth={auth} onInstalledChange={handleInstalledChange} />}
-          {effectiveView === 'catalog' && <CatalogView key={`catalog-${refreshKey}`} onInstalledChange={handleInstalledChange} />}
-          {effectiveView === 'mods' && <ModsView />}
-          {effectiveView === 'modpacks' && <ModpackEditorView />}
-          {effectiveView === 'versions' && <VersionsView />}
-          {effectiveView === 'import' && <ImportView />}
-          {effectiveView === 'admin' && auth.isAdmin && <AdminView />}
+          <ErrorBoundary>
+            {effectiveView === 'play' && <PlayView key={`play-${refreshKey}`} auth={auth} onInstalledChange={handleInstalledChange} />}
+            {effectiveView === 'catalog' && <CatalogView key={`catalog-${refreshKey}`} onInstalledChange={handleInstalledChange} />}
+            {effectiveView === 'mods' && <ModsView />}
+            {effectiveView === 'modpacks' && <ModpackEditorView />}
+            {effectiveView === 'versions' && <VersionsView />}
+            {effectiveView === 'import' && <ImportView />}
+            {effectiveView === 'jarvis' && <JarvisView auth={auth} onViewChange={setActiveView} />}
+            {effectiveView === 'optimizer' && <OptimizerView />}
+            {effectiveView === 'servers' && <ServersView auth={auth} />}
+            {effectiveView === 'host' && <HostView />}
+            {effectiveView === 'admin' && auth.isAdmin && <AdminView />}
+          </ErrorBoundary>
         </main>
       </div>
 
       <EditToggleButton />
       <EditorOverlay />
       <EditorToolbar />
+      <UpdateBanner />
     </div>
   );
 }

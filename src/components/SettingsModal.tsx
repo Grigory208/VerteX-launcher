@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, FolderOpen, HardDrive, X, Cpu, MemoryStick, Trash2, AlertTriangle } from 'lucide-react';
+import { Check, FolderOpen, HardDrive, X, Cpu, MemoryStick, Trash2, AlertTriangle, Bookmark, CloudUpload, CloudDownload, Gamepad2 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 
 interface SettingsModalProps {
@@ -9,12 +9,36 @@ interface SettingsModalProps {
 interface LauncherSettings {
   maxStorageGb: number;
   gamePath: string;
+  javaFlavor: string;
   javaPath: string;
   memoryMb: number;
   javaArgs: string;
 }
 
-const DEFAULT_SETTINGS: LauncherSettings = { maxStorageGb: 50, gamePath: '', javaPath: '', memoryMb: 4096, javaArgs: '' };
+interface LaunchProfile {
+  id: string;
+  name: string;
+  memoryMb: number;
+  javaArgs: string;
+  javaFlavor: string;
+  javaPath: string;
+}
+
+const PROFILES_KEY = 'vertex-launch-profiles';
+
+function readProfiles(): LaunchProfile[] {
+  try {
+    const raw = localStorage.getItem(PROFILES_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch { return []; }
+}
+
+function writeProfiles(profiles: LaunchProfile[]) {
+  localStorage.setItem(PROFILES_KEY, JSON.stringify(profiles));
+}
+
+const DEFAULT_SETTINGS: LauncherSettings = { maxStorageGb: 50, gamePath: '', javaFlavor: 'graalvm', javaPath: '', memoryMb: 4096, javaArgs: '' };
 const SETTINGS_KEY = 'vertex-launcher-settings';
 
 function readSettings(): LauncherSettings {
@@ -25,6 +49,7 @@ function readSettings(): LauncherSettings {
     return {
       maxStorageGb: typeof parsed.maxStorageGb === 'number' ? parsed.maxStorageGb : DEFAULT_SETTINGS.maxStorageGb,
       gamePath: typeof parsed.gamePath === 'string' ? parsed.gamePath : DEFAULT_SETTINGS.gamePath,
+      javaFlavor: typeof parsed.javaFlavor === 'string' ? parsed.javaFlavor : DEFAULT_SETTINGS.javaFlavor,
       javaPath: typeof parsed.javaPath === 'string' ? parsed.javaPath : DEFAULT_SETTINGS.javaPath,
       memoryMb: typeof parsed.memoryMb === 'number' ? parsed.memoryMb : DEFAULT_SETTINGS.memoryMb,
       javaArgs: typeof parsed.javaArgs === 'string' ? parsed.javaArgs : DEFAULT_SETTINGS.javaArgs,
@@ -42,6 +67,14 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
   const [showDelete, setShowDelete] = useState(false);
   const [deleteText, setDeleteText] = useState('');
   const [isDeleting, setIsDeleting] = useState(false);
+
+  // Профили запуска (пресеты RAM / JVM / Java)
+  const [profiles, setProfiles] = useState<LaunchProfile[]>([]);
+  const [profileName, setProfileName] = useState('');
+
+  // Облачная синхронизация HUD (VertexCore)
+  const [hudBusy, setHudBusy] = useState<'' | 'up' | 'down'>('');
+  const [hudStatus, setHudStatus] = useState<{ ok: boolean; text: string } | null>(null);
 
   const electronApi = window.electronAPI;
 
@@ -63,6 +96,101 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
     if (!electronApi?.chooseGameFolder) return;
     const selectedPath = await electronApi.chooseGameFolder();
     if (selectedPath) setSettings((current) => ({ ...current, gamePath: selectedPath }));
+  };
+
+  useEffect(() => { setProfiles(readProfiles()); }, []);
+
+  const saveCurrentAsProfile = () => {
+    const name = profileName.trim();
+    if (!name) return;
+    const profile: LaunchProfile = {
+      id: `p_${Date.now()}`,
+      name,
+      memoryMb: settings.memoryMb,
+      javaArgs: settings.javaArgs,
+      javaFlavor: settings.javaFlavor,
+      javaPath: settings.javaPath,
+    };
+    const next = [...profiles.filter((p) => p.name !== name), profile];
+    setProfiles(next);
+    writeProfiles(next);
+    setProfileName('');
+  };
+
+  const applyProfile = (id: string) => {
+    const profile = profiles.find((p) => p.id === id);
+    if (!profile) return;
+    setSettings((current) => ({
+      ...current,
+      memoryMb: profile.memoryMb,
+      javaArgs: profile.javaArgs,
+      javaFlavor: profile.javaFlavor,
+      javaPath: profile.javaPath,
+    }));
+  };
+
+  const deleteProfile = (id: string) => {
+    const next = profiles.filter((p) => p.id !== id);
+    setProfiles(next);
+    writeProfiles(next);
+  };
+
+  const uploadHudToCloud = async () => {
+    if (!electronApi?.readVcoreConfig || hudBusy) return;
+    setHudBusy('up');
+    setHudStatus(null);
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const userId = sessionData.session?.user?.id;
+      if (!userId) { setHudStatus({ ok: false, text: 'Нужен вход в аккаунт VerteX.' }); return; }
+
+      const res = await electronApi.readVcoreConfig({ gamePath: settings.gamePath });
+      if (!res.success) { setHudStatus({ ok: false, text: `Ошибка чтения: ${res.error}` }); return; }
+      if (!res.content) { setHudStatus({ ok: false, text: 'HUD-конфиг ещё не создан — запусти игру и настрой панели.' }); return; }
+
+      let config: unknown;
+      try { config = JSON.parse(res.content); } catch { setHudStatus({ ok: false, text: 'Файл vertex-core.json повреждён.' }); return; }
+
+      const { error } = await supabase
+        .from('hud_settings')
+        .upsert({ user_id: userId, config, updated_at: new Date().toISOString() }, { onConflict: 'user_id' });
+      if (error) {
+        setHudStatus({ ok: false, text: 'Таблица hud_settings недоступна. Примени миграцию 008 в Supabase.' });
+      } else {
+        setHudStatus({ ok: true, text: 'Настройки HUD загружены в облако.' });
+      }
+    } catch (err: unknown) {
+      setHudStatus({ ok: false, text: `Ошибка: ${err instanceof Error ? err.message : String(err)}` });
+    } finally {
+      setHudBusy('');
+    }
+  };
+
+  const downloadHudFromCloud = async () => {
+    if (!electronApi?.writeVcoreConfig || hudBusy) return;
+    setHudBusy('down');
+    setHudStatus(null);
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const userId = sessionData.session?.user?.id;
+      if (!userId) { setHudStatus({ ok: false, text: 'Нужен вход в аккаунт VerteX.' }); return; }
+
+      const { data, error } = await supabase
+        .from('hud_settings')
+        .select('config')
+        .eq('user_id', userId)
+        .maybeSingle();
+      if (error) { setHudStatus({ ok: false, text: 'Таблица hud_settings недоступна. Примени миграцию 008 в Supabase.' }); return; }
+      if (!data?.config) { setHudStatus({ ok: false, text: 'В облаке пока нет сохранённых настроек HUD.' }); return; }
+
+      const res = await electronApi.writeVcoreConfig({ gamePath: settings.gamePath, content: JSON.stringify(data.config, null, 2) });
+      if (!res.success) { setHudStatus({ ok: false, text: `Ошибка записи: ${res.error}` }); return; }
+      setHudStatus({ ok: true, text: 'Настройки HUD восстановлены из облака — перезапусти игру.' });
+    } catch (err: unknown) {
+      setHudStatus({ ok: false, text: `Ошибка: ${err instanceof Error ? err.message : String(err)}` });
+    } finally {
+      setHudBusy('');
+    }
   };
 
   const handleDeleteAccount = async () => {
@@ -142,8 +270,17 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
             </div>
             <div className="space-y-4">
               <div>
-                <label className="block text-xs text-launcher-muted mb-1.5 uppercase tracking-wide">Путь к Java</label>
-                <input type="text" value={settings.javaPath} onChange={(event) => setSettings((current) => ({ ...current, javaPath: event.target.value }))} className="w-full bg-launcher-bg border border-launcher-border rounded-lg px-4 py-2.5 text-sm text-launcher-text focus:border-launcher-primary focus:outline-none transition-colors font-mono" placeholder="Использовать встроенную Java" />
+                <label className="block text-xs text-launcher-muted mb-1.5 uppercase tracking-wide">Тип Java</label>
+                <select value={settings.javaFlavor || 'graalvm'} onChange={(event) => setSettings((current) => ({ ...current, javaFlavor: event.target.value }))} className="w-full bg-launcher-bg border border-launcher-border rounded-lg px-4 py-2.5 text-sm text-launcher-text focus:border-launcher-primary focus:outline-none">
+                  <option value="graalvm">🎮 Игровая Java (GraalVM) — авто, скачается сама (быстрее запуск, меньше фризов)</option>
+                  <option value="temurin">☕ Обычная Java (Temurin) — авто, скачается сама</option>
+                  <option value="system">🖥 Системная Java (установленная в Windows)</option>
+                </select>
+                <p className="text-xs text-launcher-muted mt-1">Нужная версия (8/16/17/21) подберётся автоматически под версию Minecraft.</p>
+              </div>
+              <div>
+                <label className="block text-xs text-launcher-muted mb-1.5 uppercase tracking-wide">Свой путь к Java (необязательно, приоритет над авто)</label>
+                <input type="text" value={settings.javaPath} onChange={(event) => setSettings((current) => ({ ...current, javaPath: event.target.value }))} className="w-full bg-launcher-bg border border-launcher-border rounded-lg px-4 py-2.5 text-sm text-launcher-text focus:border-launcher-primary focus:outline-none transition-colors font-mono" placeholder="Например: C:\\Program Files\\Java\\jdk-21\\bin\\javaw.exe" />
               </div>
               <div>
                 <label className="flex items-center gap-2 text-xs text-launcher-muted mb-1.5 uppercase tracking-wide"><MemoryStick className="w-3.5 h-3.5" /> Выделяемая память</label>
@@ -161,6 +298,72 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
               </div>
             </div>
           </section>
+
+          {/* Секция профилей запуска */}
+          <section>
+            <div className="flex items-start gap-3 mb-5">
+              <div className="p-2 rounded-lg bg-launcher-primary/10 text-launcher-primary"><Bookmark className="w-5 h-5" /></div>
+              <div>
+                <h3 className="font-display font-bold text-launcher-text">Профили запуска</h3>
+                <p className="text-sm text-launcher-muted mt-1">Пресеты памяти и JVM-аргументов: «PvP 4 ГБ», «Моды 8 ГБ» — переключение одним кликом.</p>
+              </div>
+            </div>
+            {profiles.length > 0 && (
+              <div className="space-y-2 mb-4">
+                {profiles.map((profile) => (
+                  <div key={profile.id} className="flex items-center justify-between bg-launcher-bg border border-launcher-border rounded-lg px-4 py-2.5">
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-launcher-text truncate">{profile.name}</p>
+                      <p className="text-xs text-launcher-muted truncate">{profile.memoryMb} МБ · {profile.javaFlavor}{profile.javaArgs ? ` · ${profile.javaArgs}` : ''}</p>
+                    </div>
+                    <div className="flex items-center gap-2 flex-shrink-0 ml-3">
+                      <button onClick={() => applyProfile(profile.id)} className="px-3 py-1.5 rounded-lg bg-launcher-primary/10 text-launcher-primary text-xs font-bold hover:bg-launcher-primary/20 transition-colors">Применить</button>
+                      <button onClick={() => deleteProfile(profile.id)} className="p-1.5 rounded-lg text-launcher-danger hover:bg-launcher-danger/20 transition-colors" title="Удалить профиль">
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="flex gap-3">
+              <input
+                type="text"
+                value={profileName}
+                onChange={(event) => setProfileName(event.target.value)}
+                onKeyDown={(event) => { if (event.key === 'Enter') saveCurrentAsProfile(); }}
+                className="flex-1 min-w-0 bg-launcher-bg border border-launcher-border rounded-lg px-4 py-2.5 text-sm text-launcher-text focus:border-launcher-primary focus:outline-none transition-colors"
+                placeholder="Название профиля (сохранит текущие RAM/JVM/Java)"
+              />
+              <button onClick={saveCurrentAsProfile} disabled={!profileName.trim()} className="px-4 py-2.5 rounded-lg bg-launcher-elevated text-sm text-launcher-text hover:bg-launcher-border disabled:opacity-40 transition-colors flex items-center gap-2 flex-shrink-0">
+                <Check className="w-4 h-4" /> Сохранить
+              </button>
+            </div>
+          </section>
+
+          {/* Секция VertexCore HUD — облачная синхронизация */}
+          {electronApi?.readVcoreConfig && (
+            <section>
+              <div className="flex items-start gap-3 mb-5">
+                <div className="p-2 rounded-lg bg-launcher-primary/10 text-launcher-primary"><Gamepad2 className="w-5 h-5" /></div>
+                <div>
+                  <h3 className="font-display font-bold text-launcher-text">VertexCore HUD — облако</h3>
+                  <p className="text-sm text-launcher-muted mt-1">Тумблеры и позиции панелей (правый Shift в игре) хранятся в аккаунте VerteX и переносятся на другой ПК.</p>
+                </div>
+              </div>
+              <div className="flex gap-3">
+                <button onClick={uploadHudToCloud} disabled={hudBusy !== ''} className="flex-1 py-2.5 rounded-lg bg-launcher-elevated text-sm font-bold text-launcher-text hover:bg-launcher-border disabled:opacity-40 transition-colors flex items-center justify-center gap-2">
+                  <CloudUpload className="w-4 h-4" /> {hudBusy === 'up' ? 'Загрузка...' : 'Загрузить в облако'}
+                </button>
+                <button onClick={downloadHudFromCloud} disabled={hudBusy !== ''} className="flex-1 py-2.5 rounded-lg bg-launcher-elevated text-sm font-bold text-launcher-text hover:bg-launcher-border disabled:opacity-40 transition-colors flex items-center justify-center gap-2">
+                  <CloudDownload className="w-4 h-4" /> {hudBusy === 'down' ? 'Загрузка...' : 'Скачать из облака'}
+                </button>
+              </div>
+              {hudStatus && (
+                <p className={`mt-3 text-xs animate-fade-in ${hudStatus.ok ? 'text-launcher-primary' : 'text-launcher-danger'}`}>{hudStatus.text}</p>
+              )}
+            </section>
+          )}
 
           {/* ОПАСНАЯ ЗОНА (УДАЛЕНИЕ) */}
           <section className="border border-launcher-danger/30 rounded-xl p-5 bg-launcher-danger/5">

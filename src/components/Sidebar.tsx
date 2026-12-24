@@ -19,6 +19,10 @@ import {
   Layers,
   Shirt,
   KeyRound,
+  Bot,
+  Gauge,
+  Globe,
+  Server,
 } from 'lucide-react';
 import type { ViewKey } from '@/types';
 
@@ -156,6 +160,10 @@ export function Sidebar({ activeView, onViewChange, auth, mobileOpen, onMobileCl
     { key: 'modpacks', label: 'Мои сборки', icon: Boxes },
     { key: 'versions', label: 'Версии MC', icon: Layers },
     { key: 'import', label: 'Импорт сборки', icon: FolderUp },
+    { key: 'jarvis', label: 'JARVIS', icon: Bot },
+    { key: 'optimizer', label: 'Оптимизатор', icon: Gauge },
+    { key: 'servers', label: 'Серверы', icon: Globe },
+    { key: 'host', label: 'Свой сервер', icon: Server },
   ];
 
   if (showAdmin) {
