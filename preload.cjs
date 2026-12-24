@@ -41,14 +41,32 @@ contextBridge.exposeInMainWorld('electronAPI', {
   localServerCommand: (args) => ipcRenderer.invoke('local-server-command', args),
   localServerOpenFolder: (args) => ipcRenderer.invoke('local-server-open-folder', args),
   localServerDelete: (args) => ipcRenderer.invoke('local-server-delete', args),
-  onLocalServerLog: (callback) => ipcRenderer.on('local-server-log', (_e, data) => callback(data)),
-  onLocalServerStatus: (callback) => ipcRenderer.on('local-server-status', (_e, data) => callback(data)),
+  // ВАЖНО: возвращаем функцию отписки (removeListener), а не ipcRenderer.on(...),
+  // который возвращает сам ipcRenderer. React вызывает результат как cleanup: off?.().
+  onLocalServerLog: (callback) => {
+    const handler = (_e, data) => callback(data);
+    ipcRenderer.on('local-server-log', handler);
+    return () => ipcRenderer.removeListener('local-server-log', handler);
+  },
+  onLocalServerStatus: (callback) => {
+    const handler = (_e, data) => callback(data);
+    ipcRenderer.on('local-server-status', handler);
+    return () => ipcRenderer.removeListener('local-server-status', handler);
+  },
   getEditorStyles: () => ipcRenderer.invoke('get-editor-styles'),
   saveEditorStyles: (styles) => ipcRenderer.invoke('save-editor-styles', styles),
   getPendingDeepLink: () => ipcRenderer.invoke('get-pending-deep-link'),
-  onAuthCallback: (callback) => ipcRenderer.on('auth-callback', (_event, url) => callback(url)),
+  onAuthCallback: (callback) => {
+    const handler = (_event, url) => callback(url);
+    ipcRenderer.on('auth-callback', handler);
+    return () => ipcRenderer.removeListener('auth-callback', handler);
+  },
   updateCheck: () => ipcRenderer.invoke('update-check'),
   updateDownload: () => ipcRenderer.invoke('update-download'),
   updateInstall: () => ipcRenderer.invoke('update-install'),
-  onUpdateStatus: (callback) => ipcRenderer.on('update-status', (_e, data) => callback(data)),
+  onUpdateStatus: (callback) => {
+    const handler = (_e, data) => callback(data);
+    ipcRenderer.on('update-status', handler);
+    return () => ipcRenderer.removeListener('update-status', handler);
+  },
 });
