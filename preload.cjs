@@ -47,4 +47,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   saveEditorStyles: (styles) => ipcRenderer.invoke('save-editor-styles', styles),
   getPendingDeepLink: () => ipcRenderer.invoke('get-pending-deep-link'),
   onAuthCallback: (callback) => ipcRenderer.on('auth-callback', (_event, url) => callback(url)),
+  updateCheck: () => ipcRenderer.invoke('update-check'),
+  updateDownload: () => ipcRenderer.invoke('update-download'),
+  updateInstall: () => ipcRenderer.invoke('update-install'),
+  onUpdateStatus: (callback) => ipcRenderer.on('update-status', (_e, data) => callback(data)),
 });

@@ -1947,6 +1947,53 @@ if (!gotTheLock) {
   });
 }
 
-app.whenReady().then(createWindow);
+// ═══════════════════ АВТООБНОВЛЕНИЕ ЛАУНЧЕРА (GitHub Releases) ═══════════════════
+// electron-updater: на старте проверяем последний релиз GitHub, качаем по кнопке,
+// ставим при перезапуске. В dev-режиме и без пакета — тихо пропускаем.
+let autoUpdater = null;
+try { autoUpdater = require('electron-updater').autoUpdater; } catch (_) { /* пакет не установлен */ }
+
+const sendUpdateStatus = (payload) => {
+  console.log('[BACKEND] [Update]', JSON.stringify(payload));
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('update-status', payload);
+};
+
+function setupAutoUpdater() {
+  if (!autoUpdater || !app.isPackaged) {
+    sendUpdateStatus({ state: app.isPackaged ? 'unavailable' : 'dev' });
+    return;
+  }
+  try {
+    autoUpdater.setFeedURL({ provider: 'github', owner: 'Grigory208', repo: 'VerteX-launcher' });
+  } catch (_) { /* конфиг уже есть из app-update.yml */ }
+  autoUpdater.autoDownload = false;          // качаем только по кнопке пользователя
+  autoUpdater.autoInstallOnAppQuit = true;   // скачанное ставится при выходе, даже если юзер передумал
+  autoUpdater.on('checking-for-update', () => sendUpdateStatus({ state: 'checking' }));
+  autoUpdater.on('update-available', (i) => sendUpdateStatus({ state: 'available', version: (i && i.version) || '' }));
+  autoUpdater.on('update-not-available', () => sendUpdateStatus({ state: 'up-to-date' }));
+  autoUpdater.on('download-progress', (p) => sendUpdateStatus({ state: 'downloading', percent: Math.round((p && p.percent) || 0) }));
+  autoUpdater.on('update-downloaded', (i) => sendUpdateStatus({ state: 'downloaded', version: (i && i.version) || '' }));
+  autoUpdater.on('error', (e) => sendUpdateStatus({ state: 'error', message: String((e && e.message) || e) }));
+  autoUpdater.checkForUpdates().catch((e) => sendUpdateStatus({ state: 'error', message: String((e && e.message) || e) }));
+}
+
+ipcMain.handle('update-check', async () => {
+  if (!autoUpdater || !app.isPackaged) return { success: false, error: 'обновления работают в установленной версии лаунчера' };
+  try { await autoUpdater.checkForUpdates(); return { success: true }; }
+  catch (e) { return { success: false, error: String((e && e.message) || e) }; }
+});
+
+ipcMain.handle('update-download', async () => {
+  if (!autoUpdater) return { success: false, error: 'нет модуля обновлений' };
+  try { autoUpdater.downloadUpdate(); return { success: true }; }
+  catch (e) { return { success: false, error: String((e && e.message) || e) }; }
+});
+
+ipcMain.handle('update-install', () => {
+  if (autoUpdater) autoUpdater.quitAndInstall(false, true);
+  return { success: true };
+});
+
+app.whenReady().then(() => { createWindow(); setupAutoUpdater(); });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });

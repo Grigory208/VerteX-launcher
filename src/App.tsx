@@ -15,6 +15,7 @@ import { HostView } from '@/components/HostView';
 import { EditorToolbar } from '@/components/EditorToolbar';
 import { EditToggleButton } from '@/components/EditToggleButton';
 import { EditorOverlay } from '@/components/EditorOverlay';
+import { UpdateBanner } from '@/components/UpdateBanner';
 import { EditorProvider, useEditor } from '@/hooks/useEditor';
 import { useAuth } from '@/hooks/useAuth';
 import { useInstalledVersions } from '@/hooks/useInstalledVersions';
@@ -89,6 +90,7 @@ function AppContent() {
       <EditToggleButton />
       <EditorOverlay />
       <EditorToolbar />
+      <UpdateBanner />
     </div>
   );
 }

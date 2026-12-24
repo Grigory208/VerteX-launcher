@@ -1,9 +1,11 @@
 {
   "name": "vite-react-typescript-starter",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "main": "main.cjs",
   "type": "commonjs",
+  "author": "Grigory208",
+  "description": "VerteX Launcher — Minecraft launcher with Jarvis AI",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
@@ -18,6 +20,7 @@
   "dependencies": {
     "@supabase/supabase-js": "^2.57.4",
     "adm-zip": "^0.6.1",
+    "electron-updater": "^6.8.11",
     "lucide-react": "^0.446.0",
     "minecraft-launcher-core": "^3.18.2",
     "react": "^18.3.1",
@@ -46,5 +49,19 @@
   "allowScripts": {
     "electron@31.7.7": true,
     "esbuild@0.21.5": true
+  },
+  "build": {
+    "appId": "ru.vertex.launcher",
+    "productName": "VerteX Launcher",
+    "directories": { "output": "release" },
+    "files": ["main.cjs", "preload.cjs", "skin-manager.js", "dist/**/*", "package.json", "!node_modules/.cache/**"],
+    "win": { "target": ["nsis"] },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortName": "VerteX"
+    },
+    "publish": { "provider": "github", "owner": "Grigory208", "repo": "VerteX-launcher" }
   }
 }
