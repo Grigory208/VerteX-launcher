@@ -61,6 +61,19 @@ function createWindow() {
 
   mainWindow.once('ready-to-show', () => { mainWindow.show(); });
   mainWindow.on('closed', () => { mainWindow = null; });
+
+  // Ошибки и console.error рендерера — в терминал, где запущен electron:dev.
+  // Раньше падение вкладки было видно только как пустой экран — теперь причина видна в логе.
+  mainWindow.webContents.on('console-message', (...args) => {
+    const d = args[0] && typeof args[0] === 'object' && 'level' in args[0] && 'message' in args[0]
+      ? args[0] // новый формат: событие с { level, message, sourceId, lineNumber }
+      : { level: args[1], message: args[2], sourceId: args[3], lineNumber: args[4] }; // старый формат
+    const lvl = Number(d.level) || 0;
+    if (lvl >= 3) console.error(`[RENDERER:${d.sourceId || '?'}:${d.lineNumber ?? '?'}]`, d.message);
+  });
+  mainWindow.webContents.on('render-process-gone', (_e, details) => {
+    console.error('[BACKEND] рендерер упал целиком:', JSON.stringify(details));
+  });
 }
 
 function getCpuInfo() { const c = os.cpus(); return c.length ? `${c[0].model} (${c.length} cores)` : 'Unknown'; }

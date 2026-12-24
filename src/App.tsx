@@ -16,6 +16,7 @@ import { EditorToolbar } from '@/components/EditorToolbar';
 import { EditToggleButton } from '@/components/EditToggleButton';
 import { EditorOverlay } from '@/components/EditorOverlay';
 import { UpdateBanner } from '@/components/UpdateBanner';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { EditorProvider, useEditor } from '@/hooks/useEditor';
 import { useAuth } from '@/hooks/useAuth';
 import { useInstalledVersions } from '@/hooks/useInstalledVersions';
@@ -73,17 +74,19 @@ function AppContent() {
             <Menu className="w-5 h-5" />
           </button>
 
-          {effectiveView === 'play' && <PlayView key={`play-${refreshKey}`} auth={auth} onInstalledChange={handleInstalledChange} />}
-          {effectiveView === 'catalog' && <CatalogView key={`catalog-${refreshKey}`} onInstalledChange={handleInstalledChange} />}
-          {effectiveView === 'mods' && <ModsView />}
-          {effectiveView === 'modpacks' && <ModpackEditorView />}
-          {effectiveView === 'versions' && <VersionsView />}
-          {effectiveView === 'import' && <ImportView />}
-          {effectiveView === 'jarvis' && <JarvisView auth={auth} onViewChange={setActiveView} />}
-          {effectiveView === 'optimizer' && <OptimizerView />}
-          {effectiveView === 'servers' && <ServersView auth={auth} />}
-          {effectiveView === 'host' && <HostView />}
-          {effectiveView === 'admin' && auth.isAdmin && <AdminView />}
+          <ErrorBoundary>
+            {effectiveView === 'play' && <PlayView key={`play-${refreshKey}`} auth={auth} onInstalledChange={handleInstalledChange} />}
+            {effectiveView === 'catalog' && <CatalogView key={`catalog-${refreshKey}`} onInstalledChange={handleInstalledChange} />}
+            {effectiveView === 'mods' && <ModsView />}
+            {effectiveView === 'modpacks' && <ModpackEditorView />}
+            {effectiveView === 'versions' && <VersionsView />}
+            {effectiveView === 'import' && <ImportView />}
+            {effectiveView === 'jarvis' && <JarvisView auth={auth} onViewChange={setActiveView} />}
+            {effectiveView === 'optimizer' && <OptimizerView />}
+            {effectiveView === 'servers' && <ServersView auth={auth} />}
+            {effectiveView === 'host' && <HostView />}
+            {effectiveView === 'admin' && auth.isAdmin && <AdminView />}
+          </ErrorBoundary>
         </main>
       </div>
 

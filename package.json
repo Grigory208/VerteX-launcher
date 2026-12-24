@@ -39,6 +39,7 @@
     "eslint-plugin-react-hooks": "^5.1.0-rc.0",
     "eslint-plugin-react-refresh": "^0.4.11",
     "globals": "^15.9.0",
+    "jsdom": "^31.3.0",
     "postcss": "^8.4.35",
     "tailwindcss": "^3.4.1",
     "typescript": "^5.5.3",
@@ -53,15 +54,32 @@
   "build": {
     "appId": "ru.vertex.launcher",
     "productName": "VerteX Launcher",
-    "directories": { "output": "release" },
-    "files": ["main.cjs", "preload.cjs", "skin-manager.js", "dist/**/*", "package.json", "!node_modules/.cache/**"],
-    "win": { "target": ["nsis"] },
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "skin-manager.js",
+      "dist/**/*",
+      "package.json",
+      "!node_modules/.cache/**"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "shortName": "VerteX"
     },
-    "publish": { "provider": "github", "owner": "Grigory208", "repo": "VerteX-launcher" }
+    "publish": {
+      "provider": "github",
+      "owner": "Grigory208",
+      "repo": "VerteX-launcher"
+    }
   }
 }
