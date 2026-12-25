@@ -66,6 +66,7 @@ for (const name of fs.readdirSync(modsDir)) {
   const abs = path.join(modsDir, name);
   if (!fs.statSync(abs).isFile() || !name.toLowerCase().endsWith('.jar')) continue;
   if (MOD_DROP.includes(name.toLowerCase())) { skipped++; console.log('  🚫 мод из drop-листа:', name); continue; }
+  if (isPrivate(name)) { skipped++; console.log('  🚫 приватный мод:', name); continue; }
   if (name.startsWith('.')) { skipped++; continue; }
   zip.addLocalFile(abs, `${ROOT}/mods`, name);
   added++;
