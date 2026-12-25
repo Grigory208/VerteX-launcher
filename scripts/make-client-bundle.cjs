@@ -41,6 +41,19 @@ const PRIVATE = [
 ];
 const isPrivate = (rel) => PRIVATE.some((re) => re.test(rel));
 
+// Брендинг: подпись «VerteX Client» майнкрафт-шрифтом прямо под логотипом Minecraft
+// в кастомном меню FancyMenu (титульный экран). Вшиваем в лейаут при сборке бандла.
+const BRAND_LAYOUT_FILE = 'config/fancymenu/customization/title_screen_layout.txt';
+const BRAND_MARKER = 'vertex_client_brand_text';
+const BRAND_ELEMENT = `\nelement {\n  interactable = false\n  source = VerteX Client\n  source_mode = direct\n  shadow = true\n  enable_scrolling = false\n  auto_line_wrapping = false\n  remove_html_breaks = true\n  parse_markdown = false\n  element_type = text_v2\n  instance_identifier = vertex_client_brand_text-1788000000000\n  appearance_delay = no_delay\n  disappearance_delay = no_delay\n  fade_in_v2 = no_fading\n  fade_out = no_fading\n  auto_sizing = false\n  auto_sizing_base_screen_width = 1820\n  auto_sizing_base_screen_height = 1052\n  auto_sizing_base_gui_scale = 4\n  sticky_anchor = false\n  anchor_point = top-centered\n  x = -100\n  y = 82\n  width = 200\n  height = 14\n  stay_on_screen = true\n  element_loading_requirement_container_identifier = 6dba3c39-4bbe-4135-a1c4-c4b47bbbb439-1788000000000\n  [loading_requirement_container_meta:6dba3c39-4bbe-4135-a1c4-c4b47bbbb439-1788000000000] = [groups:][instances:]\n  enable_parallax = false\n  invert_parallax = false\n  animated_offset_x = 0\n  animated_offset_y = 0\n  load_once_per_session = false\n  layer_hidden_in_editor = false\n  advanced_rotation_mode = false\n  advanced_vertical_tilt_mode = false\n  advanced_horizontal_tilt_mode = false\n  should_be_affected_by_decoration_overlays = false\n  in_editor_color = #FFFFFFFF\n  advanced_posx = -2147483648\n  advanced_posy = -2147483648\n  advanced_width = -2147483648\n  advanced_height = -2147483648\n  stretch_x = false\n  stretch_y = false\n  appearance_delay_seconds = 1.0\n  disappearance_delay_seconds = 1.0\n  fade_in_speed = 1.0\n  fade_out_speed = 1.0\n  base_opacity = 1.0\n  parallax_intensity_x = 0.5\n  parallax_intensity_y = 0.5\n  rotation_degrees = 0.0\n  advanced_rotation_degrees = 0.0\n  vertical_tilt_degrees = 0.0\n  advanced_vertical_tilt_degrees = 0.0\n  horizontal_tilt_degrees = 0.0\n  advanced_horizontal_tilt_degrees = 0.0\n  base_color = #FFFFFFFF\n  scale = 1.0\n  text_border = 0\n  line_spacing = 2\n  quote_indent = 8\n  bullet_list_indent = 8\n  bullet_list_spacing = 3\n  table_line_thickness = 1.0\n  table_cell_padding = 8.0\n  table_margin = 4.0\n}\n`;
+
+// Вшивает брендинг в лейаут титульного экрана (идемпотентно)
+function applyBrandToLayout(layoutText) {
+  if (layoutText.includes(BRAND_MARKER)) return { text: layoutText, changed: false };
+  // элемент добавляется в конец файла — FancyMenu читает все блоки element { ... }
+  return { text: layoutText.replace(/\s*$/, '\n') + BRAND_ELEMENT, changed: true };
+}
+
 const ROOT = 'VerteXClient'; // корневая папка внутри архива (лаунчер срезает её при распаковке)
 const zip = new AdmZip();
 let added = 0, skipped = 0;
@@ -84,6 +97,20 @@ for (const f of ['options.txt', 'optionsshaders.txt']) {
   const abs = path.join(srcDir, f);
   if (fs.existsSync(abs)) { zip.addLocalFile(abs, ROOT, f); added++; }
 }
+
+// Брендинг меню: патчим лейаут титульного экрана внутри архива
+let brandPatched = false;
+for (const entry of zip.getEntries()) {
+  if (entry.entryName === `${ROOT}/${BRAND_LAYOUT_FILE}`) {
+    const patched = applyBrandToLayout(entry.getData().toString('utf-8'));
+    if (patched.changed) {
+      zip.updateFile(entry, Buffer.from(patched.text, 'utf-8'));
+      brandPatched = true;
+    }
+    break;
+  }
+}
+if (brandPatched) console.log('🎨 Брендинг «VerteX Client» вшит в титульный экран (FancyMenu)');
 
 zip.writeZip(outFile);
 const mb = (fs.statSync(outFile).size / (1024 * 1024)).toFixed(1);
