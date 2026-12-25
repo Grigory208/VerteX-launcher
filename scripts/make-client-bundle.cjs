@@ -44,23 +44,81 @@ const isPrivate = (rel) => PRIVATE.some((re) => re.test(rel));
 // Брендинг: подпись «VerteX Client» майнкрафт-шрифтом прямо под логотипом Minecraft
 // в кастомном меню FancyMenu (титульный экран). Вшиваем в лейаут при сборке бандла.
 const BRAND_LAYOUT_FILE = 'config/fancymenu/customization/title_screen_layout.txt';
-const BRAND_MARKER = 'vertex_client_brand_text';
-const BRAND_ELEMENT = `\nelement {\n  interactable = false\n  source = VerteX Client\n  source_mode = direct\n  shadow = true\n  enable_scrolling = false\n  auto_line_wrapping = false\n  remove_html_breaks = true\n  parse_markdown = false\n  element_type = text_v2\n  instance_identifier = vertex_client_brand_text-1788000000000\n  appearance_delay = no_delay\n  disappearance_delay = no_delay\n  fade_in_v2 = no_fading\n  fade_out = no_fading\n  auto_sizing = false\n  auto_sizing_base_screen_width = 1820\n  auto_sizing_base_screen_height = 1052\n  auto_sizing_base_gui_scale = 4\n  sticky_anchor = false\n  anchor_point = top-centered\n  x = -100\n  y = 82\n  width = 200\n  height = 14\n  stay_on_screen = true\n  element_loading_requirement_container_identifier = 6dba3c39-4bbe-4135-a1c4-c4b47bbbb439-1788000000000\n  [loading_requirement_container_meta:6dba3c39-4bbe-4135-a1c4-c4b47bbbb439-1788000000000] = [groups:][instances:]\n  enable_parallax = false\n  invert_parallax = false\n  animated_offset_x = 0\n  animated_offset_y = 0\n  load_once_per_session = false\n  layer_hidden_in_editor = false\n  advanced_rotation_mode = false\n  advanced_vertical_tilt_mode = false\n  advanced_horizontal_tilt_mode = false\n  should_be_affected_by_decoration_overlays = false\n  in_editor_color = #FFFFFFFF\n  advanced_posx = -2147483648\n  advanced_posy = -2147483648\n  advanced_width = -2147483648\n  advanced_height = -2147483648\n  stretch_x = false\n  stretch_y = false\n  appearance_delay_seconds = 1.0\n  disappearance_delay_seconds = 1.0\n  fade_in_speed = 1.0\n  fade_out_speed = 1.0\n  base_opacity = 1.0\n  parallax_intensity_x = 0.5\n  parallax_intensity_y = 0.5\n  rotation_degrees = 0.0\n  advanced_rotation_degrees = 0.0\n  vertical_tilt_degrees = 0.0\n  advanced_vertical_tilt_degrees = 0.0\n  horizontal_tilt_degrees = 0.0\n  advanced_horizontal_tilt_degrees = 0.0\n  base_color = #FFFFFFFF\n  scale = 1.0\n  text_border = 0\n  line_spacing = 2\n  quote_indent = 8\n  bullet_list_indent = 8\n  bullet_list_spacing = 3\n  table_line_thickness = 1.0\n  table_cell_padding = 8.0\n  table_margin = 4.0\n}\n`;
+const BRAND_MARKER = 'vertex_client_brand_image';
+const BRAND_ASSET_ZIP_PATH = 'config/fancymenu/assets/vertex_client_logo.png';
+// Логотип-текстура «VerteX Client» в стиле логотипа Minecraft (блочный шрифт, зелёный градиент, обводка, 3D)
+const BRAND_PNG = path.join(__dirname, '..', 'resources', 'client-brand', 'vertex_client_logo.png');
+// Логотип: anchor top-centered у minecraft_logo_widget (y=29, h=51) -> ставим текстуру под ним, чуть под наклоном
+const BRAND_ELEMENT = `\nelement {
+  source = [local]${BRAND_ASSET_ZIP_PATH}
+  repeat_texture = false
+  element_type = image
+  instance_identifier = ${BRAND_MARKER}-1788000000000
+  appearance_delay = no_delay
+  disappearance_delay = no_delay
+  fade_in_v2 = no_fading
+  fade_out = no_fading
+  auto_sizing = false
+  auto_sizing_base_screen_width = 1820
+  auto_sizing_base_screen_height = 1052
+  auto_sizing_base_gui_scale = 4
+  sticky_anchor = false
+  anchor_point = top-centered
+  x = -100
+  y = 84
+  width = 200
+  height = 22
+  stay_on_screen = true
+  element_loading_requirement_container_identifier = 6dba3c39-4bbe-4135-a1c4-c4b47bbbb439-1788000000000
+  [loading_requirement_container_meta:6dba3c39-4bbe-4135-a1c4-c4b47bbbb439-1788000000000] = [groups:][instances:]
+  enable_parallax = false
+  invert_parallax = false
+  animated_offset_x = 0
+  animated_offset_y = 0
+  load_once_per_session = false
+  layer_hidden_in_editor = false
+  advanced_rotation_mode = false
+  advanced_vertical_tilt_mode = false
+  advanced_horizontal_tilt_mode = false
+  should_be_affected_by_decoration_overlays = false
+  in_editor_color = #FFFFFFFF
+  advanced_posx = -2147483648
+  advanced_posy = -2147483648
+  advanced_width = -2147483648
+  advanced_height = -2147483648
+  stretch_x = false
+  stretch_y = false
+  appearance_delay_seconds = 1.0
+  disappearance_delay_seconds = 1.0
+  fade_in_speed = 1.0
+  fade_out_speed = 1.0
+  base_opacity = 1.0
+  parallax_intensity_x = 0.5
+  parallax_intensity_y = 0.5
+  rotation_degrees = -4.0
+  advanced_rotation_degrees = 0.0
+  vertical_tilt_degrees = 0.0
+  advanced_vertical_tilt_degrees = 0.0
+  horizontal_tilt_degrees = 0.0
+  advanced_horizontal_tilt_degrees = 0.0
+}
 
+`;
 // Вшивает брендинг в лейаут титульного экрана (идемпотентно)
 function applyBrandToLayout(layoutText) {
   if (layoutText.includes(BRAND_MARKER)) return { text: layoutText, changed: false };
-  // элемент добавляется в конец файла — FancyMenu читает все блоки element { ... }
   return { text: layoutText.replace(/\s*$/, '\n') + BRAND_ELEMENT, changed: true };
 }
 
+// mods — с фильтром дублей
 const ROOT = 'VerteXClient'; // корневая папка внутри архива (лаунчер срезает её при распаковке)
 const zip = new AdmZip();
 let added = 0, skipped = 0;
 
 function addFile(abs, rel) {
   if (isPrivate(rel)) { skipped++; console.log('  🚫 приватное:', rel); return; }
-  zip.addLocalFile(abs, `${ROOT}/${path.dirname(rel) === '.' ? '' : path.dirname(rel)}`, path.basename(rel));
+  const dir = path.dirname(rel);
+  zip.addLocalFile(abs, `${ROOT}/${dir === '.' ? '' : dir}`, path.basename(rel));
   added++;
 }
 
@@ -73,7 +131,6 @@ function walk(dir, relBase = '') {
   }
 }
 
-// mods — с фильтром дублей
 const modsDir = path.join(srcDir, 'mods');
 for (const name of fs.readdirSync(modsDir)) {
   const abs = path.join(modsDir, name);
@@ -99,6 +156,10 @@ for (const f of ['options.txt', 'optionsshaders.txt']) {
 }
 
 // Брендинг меню: патчим лейаут титульного экрана внутри архива
+// Кладём логотип-текстуру в assets FancyMenu
+if (fs.existsSync(BRAND_PNG)) {
+  zip.addFile(`${ROOT}/${BRAND_ASSET_ZIP_PATH}`, fs.readFileSync(BRAND_PNG));
+}
 let brandPatched = false;
 for (const entry of zip.getEntries()) {
   if (entry.entryName === `${ROOT}/${BRAND_LAYOUT_FILE}`) {
