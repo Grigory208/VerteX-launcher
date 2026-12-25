@@ -2032,11 +2032,24 @@ ipcMain.handle('client-install', async (_e, gamePath) => {
     let installedMods = 0, skippedMods = 0;
     // Каталоги и файлы, которые переносим из бандла (срезаем первый компонент пути)
     const wantedDirs = ['mods', 'config', 'resourcepacks', 'shaderpacks'];
-    const wantedFiles = ['options.txt', 'optionsshaders.txt', 'servers.dat'];
+    // ВАЖНО: servers.dat НЕ поставляем — там личная история серверов игрока
+    const wantedFiles = ['options.txt', 'optionsshaders.txt'];
+    // Личная история игрока НЕ попадает в клиент НИ ПРИ КАКИХ УСЛОВИЯХ:
+    // история серверов (servers.dat), история чатов/команд, приватные координаты/waypoints,
+    // логи переписок. Бандл мог собраться из живого инстанса — режем всё личное на вылете.
+    const isClientPrivateData = (rel) => {
+      const p = rel.toLowerCase();
+      if (p.startsWith('servers.dat')) return true;            // история серверов
+      if (p.includes('command_history')) return true;          // история команд/приватов
+      if (p.includes('coordinatelist')) return true;           // личные waypoints по серверам
+      if (/(chat_?log|chatlog|history|private|messages)/.test(p)) return true; // логи переписок
+      return false;
+    };
     for (const entry of entries) {
       if (entry.isDirectory) continue;
       const rel = entry.entryName.split('/').slice(1).join('/');
       if (!rel || rel.includes('..')) continue;
+      if (isClientPrivateData(rel)) continue;
       const top = rel.split('/')[0];
       const fileName = rel.split('/').pop().toLowerCase();
       let target = null;
