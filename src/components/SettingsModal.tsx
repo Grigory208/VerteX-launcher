@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, FolderOpen, HardDrive, X, Cpu, MemoryStick, Trash2, AlertTriangle, Bookmark, CloudUpload, CloudDownload, Gamepad2 } from 'lucide-react';
+import { Check, FolderOpen, HardDrive, X, Cpu, MemoryStick, Trash2, AlertTriangle, Bookmark, CloudUpload, CloudDownload, Gamepad2, LogOut } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 
 interface SettingsModalProps {
@@ -13,6 +13,7 @@ interface LauncherSettings {
   javaPath: string;
   memoryMb: number;
   javaArgs: string;
+  closeOnPlay: boolean;
 }
 
 interface LaunchProfile {
@@ -38,7 +39,7 @@ function writeProfiles(profiles: LaunchProfile[]) {
   localStorage.setItem(PROFILES_KEY, JSON.stringify(profiles));
 }
 
-const DEFAULT_SETTINGS: LauncherSettings = { maxStorageGb: 50, gamePath: '', javaFlavor: 'graalvm', javaPath: '', memoryMb: 4096, javaArgs: '' };
+const DEFAULT_SETTINGS: LauncherSettings = { maxStorageGb: 50, gamePath: '', javaFlavor: 'graalvm', javaPath: '', memoryMb: 4096, javaArgs: '', closeOnPlay: false };
 const SETTINGS_KEY = 'vertex-launcher-settings';
 
 function readSettings(): LauncherSettings {
@@ -53,6 +54,7 @@ function readSettings(): LauncherSettings {
       javaPath: typeof parsed.javaPath === 'string' ? parsed.javaPath : DEFAULT_SETTINGS.javaPath,
       memoryMb: typeof parsed.memoryMb === 'number' ? parsed.memoryMb : DEFAULT_SETTINGS.memoryMb,
       javaArgs: typeof parsed.javaArgs === 'string' ? parsed.javaArgs : DEFAULT_SETTINGS.javaArgs,
+      closeOnPlay: typeof parsed.closeOnPlay === 'boolean' ? parsed.closeOnPlay : DEFAULT_SETTINGS.closeOnPlay,
     };
   } catch {
     return DEFAULT_SETTINGS;
@@ -257,6 +259,35 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
               <input value={settings.gamePath || 'Использовать папку приложения'} readOnly className="flex-1 min-w-0 bg-launcher-bg border border-launcher-border rounded-lg px-4 py-2.5 text-sm text-launcher-text" />
               <button onClick={chooseFolder} disabled={!electronApi?.chooseGameFolder} className="px-4 py-2.5 rounded-lg bg-launcher-elevated text-sm text-launcher-text hover:bg-launcher-border disabled:opacity-40 transition-colors">Выбрать</button>
             </div>
+          </section>
+
+          {/* Секция запуска игры */}
+          <section>
+            <div className="flex items-start gap-3 mb-5">
+              <div className="p-2 rounded-lg bg-launcher-primary/10 text-launcher-primary"><LogOut className="w-5 h-5" /></div>
+              <div>
+                <h3 className="font-display font-bold text-launcher-text">Запуск игры</h3>
+                <p className="text-sm text-launcher-muted mt-1">Поведение лаунчера после старта Minecraft.</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSettings((current) => ({ ...current, closeOnPlay: !current.closeOnPlay }))}
+              className="w-full flex items-center justify-between gap-4 bg-launcher-bg border border-launcher-border rounded-lg px-4 py-3 text-left hover:border-launcher-primary/50 transition-colors"
+            >
+              <span>
+                <span className="block text-sm text-launcher-text">Закрывать лаунчер при запуске игры</span>
+                <span className="block text-xs text-launcher-muted mt-0.5">
+                  Minecraft работает как отдельный процесс, лаунчер полностью выходит и освобождает ОЗУ. Если игра упадёт при старте — лаунчер останется открытым с ошибкой.
+                </span>
+              </span>
+              <span
+                className={`relative shrink-0 w-11 h-6 rounded-full transition-colors ${settings.closeOnPlay ? 'bg-launcher-primary' : 'bg-launcher-border'}`}
+                aria-hidden
+              >
+                <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform ${settings.closeOnPlay ? 'translate-x-5' : ''}`} />
+              </span>
+            </button>
           </section>
 
           {/* Секция Java и памяти */}

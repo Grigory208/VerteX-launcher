@@ -30,7 +30,7 @@ let gameProcess = null;
 let pendingDeepLink = null;
 
 const SETTINGS_FILE = path.join(app.getPath('userData'), 'launcher-settings.json');
-const DEFAULT_SETTINGS = { maxStorageGb: 50, gamePath: '', javaFlavor: 'graalvm' };
+const DEFAULT_SETTINGS = { maxStorageGb: 50, gamePath: '', javaFlavor: 'graalvm', closeOnPlay: false };
 
 function getGameDirectory(customPath) {
   return customPath && customPath.trim() !== '' ? customPath : path.join(app.getPath('userData'), 'minecraft');
@@ -996,6 +996,30 @@ ipcMain.handle('launch-minecraft', async (event, args) => {
     gameProcess.on('error', (err) => { gameProcess = null; if (mainWindow) mainWindow.webContents.send('game-closed'); });
     gameProcess.stdout.on('data', (d) => console.log(`[Minecraft]: ${d.toString().trim()}`));
     gameProcess.stderr.on('data', (d) => console.error(`[Minecraft ERROR]: ${d.toString().trim()}`));
+
+    // Фаза 22: «Закрывать лаунчер при запуске игры». MCLC уже спавнит Java в
+    // detached-режиме (options.overrides.detached: true по умолчанию), поэтому игра
+    // продолжает работать и после выхода лаунчера. Даём процессу 3 секунды
+    // подтвердить, что он жив: если Minecraft упал сразу (неверная Java, битая
+    // сборка) — остаёмся открытыми, чтобы пользователь увидел ошибку в логах.
+    try {
+      const { closeOnPlay } = readSettingsFile();
+      if (closeOnPlay) {
+        gameProcess.unref();
+        setTimeout(() => {
+          if (gameProcess && gameProcess.exitCode === null && !gameProcess.killed) {
+            console.log('[BACKEND] closeOnPlay: Minecraft работает — лаунчер закрывается, игра живёт отдельно.');
+            gameProcess = null; // чтобы close-обработчик не трогал уже мёртвое окно
+            app.quit();
+          } else {
+            console.log('[BACKEND] closeOnPlay: игра завершилась сразу — лаунчер остаётся открытым для показа ошибки.');
+            if (mainWindow && mainWindow.isMinimized()) mainWindow.restore();
+          }
+        }, 3000);
+      }
+    } catch (cpErr) {
+      console.error('[BACKEND] closeOnPlay:', cpErr.message);
+    }
     return { success: true, pid: gameProcess.pid };
   } catch (err) {
     gameProcess = null;
