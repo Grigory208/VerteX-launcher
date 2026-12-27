@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   chooseGameFolder: () => ipcRenderer.invoke('choose-game-folder'),
   getLauncherSettings: () => ipcRenderer.invoke('get-launcher-settings'),
   saveLauncherSettings: (settings) => ipcRenderer.invoke('save-launcher-settings', settings),
+  getSystemInfo: (args) => ipcRenderer.invoke('get-system-info', args),
   windowMinimize: () => ipcRenderer.invoke('window-minimize'),
   windowMaximize: () => ipcRenderer.invoke('window-maximize'),
   windowClose: () => ipcRenderer.invoke('window-close'),

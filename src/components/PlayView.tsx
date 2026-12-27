@@ -60,6 +60,7 @@ export function PlayView({ auth, onInstalledChange }: PlayViewProps) {
   const [downloading, setDownloading] = useState(false);
   const [launched, setLaunched] = useState(false);
   const [launchError, setLaunchError] = useState('');
+  const [launchWarning, setLaunchWarning] = useState('');
   
   const [refreshKey, setRefreshKey] = useState(0);
   const [hardware, setHardware] = useState<HardwareInfo>(FALLBACK_HARDWARE);
@@ -335,6 +336,7 @@ export function PlayView({ auth, onInstalledChange }: PlayViewProps) {
     setLaunching(true);
     setLaunched(false);
     setLaunchError('');
+    setLaunchWarning('');
 
     try {
       const api = (window as any).electronAPI;
@@ -385,6 +387,7 @@ export function PlayView({ auth, onInstalledChange }: PlayViewProps) {
 
       if (result.success) {
         setLaunched(true);
+        setLaunchWarning(result.warning || '');
         setTimeout(() => setLaunched(false), 5000);
       } else {
         const errMsg = result.error ?? 'Не удалось запустить VerteX Client';
@@ -485,6 +488,7 @@ export function PlayView({ auth, onInstalledChange }: PlayViewProps) {
 
       if (result.success) {
         setLaunched(true);
+        setLaunchWarning(result.warning || '');
         setTimeout(() => setLaunched(false), 5000);
       } else {
         const errMsg = result.error ?? 'Не удалось запустить игру';
@@ -683,6 +687,12 @@ export function PlayView({ auth, onInstalledChange }: PlayViewProps) {
                   )
                 )}
               </div>
+
+              {launchWarning && (
+                <div className="mb-6 flex items-center gap-2.5 px-4 py-3 rounded-lg bg-launcher-warning/10 text-launcher-warning border border-launcher-warning/30 max-w-md animate-fade-in">
+                  <AlertTriangle className="w-5 h-5 flex-shrink-0" /><span className="text-sm flex-1">{launchWarning}</span>
+                </div>
+              )}
 
               {launchError && (
                 <div className="mb-6 flex items-center gap-2.5 px-4 py-3 rounded-lg bg-launcher-danger/10 text-launcher-danger border border-launcher-danger/30 max-w-md animate-fade-in">

@@ -16,6 +16,13 @@ interface LauncherSettings {
   closeOnPlay: boolean;
 }
 
+interface SystemInfo {
+  totalMemMb: number;
+  freeMemMb: number;
+  recommendedRamMb: number;
+  diskFreeMb: number | null;
+}
+
 interface LaunchProfile {
   id: string;
   name: string;
@@ -64,6 +71,7 @@ function readSettings(): LauncherSettings {
 export function SettingsModal({ onClose }: SettingsModalProps) {
   const [settings, setSettings] = useState<LauncherSettings>(DEFAULT_SETTINGS);
   const [saved, setSaved] = useState(false);
+  const [systemInfo, setSystemInfo] = useState<SystemInfo | null>(null);
   
   // Состояния для удаления аккаунта
   const [showDelete, setShowDelete] = useState(false);
@@ -82,8 +90,28 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
 
   useEffect(() => {
     setSettings(readSettings());
+    // Фаза 22: умный RAM. На первом запуске (сохранённых настроек ещё нет)
+    // подставляем рекомендованный объём под железо пользователя.
+    if (electronApi?.getSystemInfo) {
+      electronApi.getSystemInfo({}).then((info) => {
+        setSystemInfo(info);
+        if (localStorage.getItem(SETTINGS_KEY) === null && info.recommendedRamMb) {
+          setSettings((current) => ({ ...current, memoryMb: info.recommendedRamMb }));
+        }
+      }).catch(() => undefined);
+    }
     if (electronApi?.getLauncherSettings) {
-      electronApi.getLauncherSettings().then(setSettings).catch(() => undefined);
+      electronApi.getLauncherSettings().then((remote) => {
+        // мержим только реально сохранённые поля, чтобы undefined из старых
+        // файлов настроек не затирал дефолты и автоподбор RAM
+        setSettings((current) => {
+          const merged: any = { ...current };
+          for (const [key, value] of Object.entries(remote)) {
+            if (value !== undefined && value !== null) merged[key] = value;
+          }
+          return merged;
+        });
+      }).catch(() => undefined);
     }
   }, [electronApi]);
 
@@ -259,6 +287,11 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
               <input value={settings.gamePath || 'Использовать папку приложения'} readOnly className="flex-1 min-w-0 bg-launcher-bg border border-launcher-border rounded-lg px-4 py-2.5 text-sm text-launcher-text" />
               <button onClick={chooseFolder} disabled={!electronApi?.chooseGameFolder} className="px-4 py-2.5 rounded-lg bg-launcher-elevated text-sm text-launcher-text hover:bg-launcher-border disabled:opacity-40 transition-colors">Выбрать</button>
             </div>
+            {systemInfo?.diskFreeMb != null && (
+              <p className={`text-xs mt-2 ${systemInfo.diskFreeMb < 1536 ? 'text-launcher-danger' : systemInfo.diskFreeMb < 5120 ? 'text-launcher-warning' : 'text-launcher-muted'}`}>
+                Свободно на диске: {(systemInfo.diskFreeMb / 1024).toFixed(1)} ГБ{systemInfo.diskFreeMb < 1536 ? ' — мало для версий, модов и сохранений' : ''}
+              </p>
+            )}
           </section>
 
           {/* Секция запуска игры */}
@@ -314,7 +347,15 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
                 <input type="text" value={settings.javaPath} onChange={(event) => setSettings((current) => ({ ...current, javaPath: event.target.value }))} className="w-full bg-launcher-bg border border-launcher-border rounded-lg px-4 py-2.5 text-sm text-launcher-text focus:border-launcher-primary focus:outline-none transition-colors font-mono" placeholder="Например: C:\\Program Files\\Java\\jdk-21\\bin\\javaw.exe" />
               </div>
               <div>
-                <label className="flex items-center gap-2 text-xs text-launcher-muted mb-1.5 uppercase tracking-wide"><MemoryStick className="w-3.5 h-3.5" /> Выделяемая память</label>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="flex items-center gap-2 text-xs text-launcher-muted uppercase tracking-wide">
+                    <MemoryStick className="w-3.5 h-3.5" /> Выделяемая память
+                    {systemInfo && <span className="normal-case tracking-normal">· всего {Math.round(systemInfo.totalMemMb / 1024)} ГБ, рекомендуется {systemInfo.recommendedRamMb} МБ</span>}
+                  </label>
+                  {systemInfo && (
+                    <button type="button" onClick={() => setSettings((current) => ({ ...current, memoryMb: systemInfo.recommendedRamMb }))} className="text-xs px-2.5 py-1 rounded-md bg-launcher-elevated hover:bg-launcher-border text-launcher-text transition-colors">Авто</button>
+                  )}
+                </div>
                 <div className="flex items-center gap-4">
                   <input type="range" min="1024" max="16384" step="512" value={settings.memoryMb} onChange={(event) => setSettings((current) => ({ ...current, memoryMb: Number(event.target.value) }))} className="flex-1 accent-launcher-primary" />
                   <div className="flex items-center gap-2">

@@ -36,6 +36,29 @@ function getGameDirectory(customPath) {
   return customPath && customPath.trim() !== '' ? customPath : path.join(app.getPath('userData'), 'minecraft');
 }
 
+// Фаза 22: умный подбор RAM. Лестница от общего объёма ОЗУ машины:
+// держим ~25-35% на игру, чтобы системе и браузеру оставалось жить.
+function getRecommendedRamMb() {
+  const totalMb = Math.floor(os.totalmem() / (1024 * 1024));
+  if (totalMb <= 4096) return 2048;   // машины на 4 ГБ
+  if (totalMb <= 6144) return 2048;   // машины на 6 ГБ
+  if (totalMb <= 8192) return 3072;   // машины на 8 ГБ
+  if (totalMb <= 16384) return 4096;  // машины на 16 ГБ
+  return 6144;                        // 32+ ГБ
+}
+
+// Свободное место (МБ) на диске, где лежит папка игры. fs.statfsSync доступен
+// в Electron 45 (Node 22) — внешние зависимости не нужны.
+function getFreeDiskMb(dirPath) {
+  try {
+    if (!fs.existsSync(dirPath)) fs.mkdirSync(dirPath, { recursive: true });
+    const st = fs.statfsSync(dirPath);
+    return Math.floor((st.bavail * st.bsize) / (1024 * 1024));
+  } catch (_) {
+    return null;
+  }
+}
+
 function readSettingsFile() {
   try {
     if (fs.existsSync(SETTINGS_FILE)) return { ...DEFAULT_SETTINGS, ...JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf-8')) };
@@ -805,6 +828,15 @@ ipcMain.handle('launch-minecraft', async (event, args) => {
   try {
     console.log(`\n[BACKEND] Подготовка загрузчика: ${loader} для версии ${version} в ${gameDirectory}...`);
 
+    // Фаза 22: предпроверка диска перед запуском. Меньше 1,5 ГБ на диске —
+    // игре может не хватить на краш-репорты/кэш: предупреждаем (не блокируем).
+    let diskWarning = null;
+    const launchFreeMb = getFreeDiskMb(gameDirectory);
+    if (launchFreeMb !== null && launchFreeMb < 1536) {
+      diskWarning = `Мало места на диске: свободно ${launchFreeMb} МБ. Игра может не сохраниться или вылететь — освободите место.`;
+      console.warn('[BACKEND]', diskWarning);
+    }
+
 
     const configFromTomate = await loaderModule.getMCLCLaunchConfig({ gameVersion: version, rootPath: gameDirectory });
     let finalVersion = configFromTomate.version;
@@ -1020,7 +1052,7 @@ ipcMain.handle('launch-minecraft', async (event, args) => {
     } catch (cpErr) {
       console.error('[BACKEND] closeOnPlay:', cpErr.message);
     }
-    return { success: true, pid: gameProcess.pid };
+    return { success: true, pid: gameProcess.pid, warning: diskWarning || undefined };
   } catch (err) {
     gameProcess = null;
     return { success: false, error: err.message || String(err) };
@@ -1954,6 +1986,14 @@ ipcMain.handle('local-server-delete', async (_e, { id, gamePath }) => {
 });
 
 ipcMain.handle('get-launcher-settings', () => readSettingsFile());
+
+// Фаза 22: системная сводка для UI (умный RAM, индикатор диска)
+ipcMain.handle('get-system-info', (_e, args) => {
+  const totalMemMb = Math.floor(os.totalmem() / (1024 * 1024));
+  const freeMemMb = Math.floor(os.freemem() / (1024 * 1024));
+  const diskFreeMb = getFreeDiskMb(getGameDirectory(args && args.gamePath));
+  return { totalMemMb, freeMemMb, recommendedRamMb: getRecommendedRamMb(), diskFreeMb };
+});
 ipcMain.handle('save-launcher-settings', (_e, s) => { writeSettingsFile(s); });
 ipcMain.handle('choose-game-folder', async () => {
   if (!mainWindow) return null;
@@ -2044,6 +2084,14 @@ ipcMain.handle('client-install', async (_e, gamePath) => {
   const jarvisJar = path.join(__dirname, 'resources', 'jarvis', 'vertexjarvis-0.12.9.jar');
   try {
     fs.mkdirSync(root, { recursive: true });
+    // Фаза 22: предпроверка диска перед установкой клиента (бандл ~580 МБ +
+    // распакованные файлы ~2 ГБ). Меньше 3 ГБ — честный отказ вместо ENOSPC.
+    const installFreeMb = getFreeDiskMb(root);
+    if (installFreeMb !== null && installFreeMb < 3072) {
+      const msg = `Недостаточно места на диске: свободно ${installFreeMb} МБ, для VerteX Client нужно ~3 ГБ. Освободите место и попробуйте снова.`;
+      sendClientLog(`❌ ${msg}`);
+      return { success: false, error: msg };
+    }
     sendClientLog('⬇️ Скачиваю бандл VerteX Client (~580 МБ)...');
     await downloadFile(CLIENT_BUNDLE.url, bundlePath, 3, (received, total) => {
       if (total > 0 && received % (20 * 1024 * 1024) < 65536) {

@@ -31,6 +31,7 @@ declare global {
     windowClose: () => Promise<void>;
     getLauncherSettings: () => Promise<{ maxStorageGb: number; gamePath: string; javaFlavor: string; javaPath: string; memoryMb: number; javaArgs: string; closeOnPlay: boolean }>;
     saveLauncherSettings: (settings: { maxStorageGb: number; gamePath: string; javaFlavor: string; javaPath: string; memoryMb: number; javaArgs: string; closeOnPlay: boolean }) => Promise<void>;
+    getSystemInfo: (args: { gamePath?: string }) => Promise<{ totalMemMb: number; freeMemMb: number; recommendedRamMb: number; diskFreeMb: number | null }>;
     chooseGameFolder: () => Promise<string | null>;
     readVcoreConfig: (args: { gamePath: string }) => Promise<{ success: boolean; content: string | null; path?: string; error?: string }>;
     writeVcoreConfig: (args: { gamePath: string; content: string }) => Promise<{ success: boolean; path?: string; error?: string }>;
