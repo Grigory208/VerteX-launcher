@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, FolderOpen, HardDrive, X, Cpu, MemoryStick, Trash2, AlertTriangle, Bookmark, CloudUpload, CloudDownload, Gamepad2, LogOut } from 'lucide-react';
+import { Check, FolderOpen, HardDrive, X, Cpu, MemoryStick, Trash2, AlertTriangle, Bookmark, CloudUpload, CloudDownload, Gamepad2, LogOut, Leaf, Scale, Zap } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 
 interface SettingsModalProps {
@@ -48,6 +48,11 @@ function writeProfiles(profiles: LaunchProfile[]) {
 
 const DEFAULT_SETTINGS: LauncherSettings = { maxStorageGb: 50, gamePath: '', javaFlavor: 'graalvm', javaPath: '', memoryMb: 4096, javaArgs: '', closeOnPlay: false };
 const SETTINGS_KEY = 'vertex-launcher-settings';
+
+// Фаза 22: пресеты производительности (кнопки-карточки над настройками Java)
+const PRESET_WEAK_ARGS = '-XX:+UseG1GC -XX:G1NewSizePercent=20 -XX:G1ReservePercent=20 -XX:MaxGCPauseMillis=50 -XX:G1HeapRegionSize=32M -XX:+UseStringDeduplication';
+const PRESET_BALANCED_ARGS = '-XX:+UseG1GC -XX:G1NewSizePercent=20 -XX:G1ReservePercent=20 -XX:MaxGCPauseMillis=50';
+const PRESET_FPS_ARGS = '-XX:+UseG1GC -XX:G1NewSizePercent=25 -XX:G1ReservePercent=20 -XX:MaxGCPauseMillis=37 -XX:G1HeapRegionSize=32M';
 
 function readSettings(): LauncherSettings {
   try {
@@ -121,6 +126,27 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
     setSaved(true);
     window.setTimeout(() => setSaved(false), 2200);
   };
+
+  // Фаза 22: пресеты производительности
+  const applyPreset = (id: 'weak' | 'balanced' | 'fps') => {
+    const rec = systemInfo?.recommendedRamMb ?? 4096;
+    if (id === 'weak') {
+      // Слабое железо: мало RAM, лёгкая Java, экономный GC + закрытие лаунчера при игре
+      setSettings((current) => ({ ...current, memoryMb: 2048, javaFlavor: 'temurin', javaArgs: PRESET_WEAK_ARGS, closeOnPlay: true }));
+    } else if (id === 'balanced') {
+      setSettings((current) => ({ ...current, memoryMb: rec, javaFlavor: 'graalvm', javaArgs: PRESET_BALANCED_ARGS }));
+    } else {
+      setSettings((current) => ({ ...current, memoryMb: Math.max(rec, 4096), javaFlavor: 'graalvm', javaArgs: PRESET_FPS_ARGS }));
+    }
+  };
+
+  const activePreset = (() => {
+    const rec = systemInfo?.recommendedRamMb ?? 4096;
+    if (settings.javaFlavor === 'temurin' && settings.javaArgs === PRESET_WEAK_ARGS && settings.memoryMb <= 2048) return 'weak';
+    if (settings.javaFlavor === 'graalvm' && settings.javaArgs === PRESET_BALANCED_ARGS && settings.memoryMb === rec) return 'balanced';
+    if (settings.javaFlavor === 'graalvm' && settings.javaArgs === PRESET_FPS_ARGS && settings.memoryMb === Math.max(rec, 4096)) return 'fps';
+    return null;
+  })();
 
   const chooseFolder = async () => {
     if (!electronApi?.chooseGameFolder) return;
@@ -331,6 +357,32 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
                 <h3 className="font-display font-bold text-launcher-text">Java и память</h3>
                 <p className="text-sm text-launcher-muted mt-1">Настройка JVM и оперативной памяти для запуска Minecraft.</p>
               </div>
+            </div>
+            {/* Пресеты производительности */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5">
+              {([
+                { id: 'weak' as const, icon: Leaf, title: 'Слабое железо', desc: `2 ГБ · Temurin · экономный GC${systemInfo ? ' · закрытие лаунчера' : ''}`, tile: 'bg-emerald-500/10 text-emerald-400' },
+                { id: 'balanced' as const, icon: Scale, title: 'Сбалансированный', desc: `${systemInfo?.recommendedRamMb ?? 4096} МБ · GraalVM · мягкий G1`, tile: 'bg-launcher-primary/10 text-launcher-primary' },
+                { id: 'fps' as const, icon: Zap, title: 'Максимум FPS', desc: `${Math.max(systemInfo?.recommendedRamMb ?? 4096, 4096)} МБ · GraalVM · агрессивный G1`, tile: 'bg-amber-500/10 text-amber-400' },
+              ]).map((preset) => {
+                const Icon = preset.icon;
+                const active = activePreset === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => applyPreset(preset.id)}
+                    className={`text-left rounded-xl border px-4 py-3.5 transition-all duration-200 ${active ? 'border-launcher-primary bg-launcher-primary/10 ring-1 ring-launcher-primary/40' : 'bg-launcher-bg border-launcher-border hover:border-launcher-primary/40 hover:-translate-y-0.5'}`}
+                  >
+                    <div className="flex items-center gap-2.5 mb-1.5">
+                      <span className={`p-1.5 rounded-lg ${preset.tile}`}><Icon className="w-4 h-4" /></span>
+                      <span className="text-sm font-bold text-launcher-text">{preset.title}</span>
+                      {active && <Check className="w-4 h-4 text-launcher-primary ml-auto flex-shrink-0" />}
+                    </div>
+                    <p className="text-xs text-launcher-muted">{preset.desc}</p>
+                  </button>
+                );
+              })}
             </div>
             <div className="space-y-4">
               <div>

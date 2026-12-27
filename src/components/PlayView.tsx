@@ -84,6 +84,15 @@ export function PlayView({ auth, onInstalledChange }: PlayViewProps) {
     }
   }, []);
 
+  // Чип «RAM для игры» в нижней панели — обновляется после закрытия настроек
+  const [ramSetting, setRamSetting] = useState(() => readLauncherSettings()?.memoryMb || 4096);
+  useEffect(() => {
+    if (!showSettings) {
+      const saved = readLauncherSettings();
+      if (saved?.memoryMb) setRamSetting(saved.memoryMb);
+    }
+  }, [showSettings]);
+
   useEffect(() => {
     const api = (window as any).electronAPI;
     if (!api?.clientStatus) return;
@@ -730,13 +739,14 @@ export function PlayView({ auth, onInstalledChange }: PlayViewProps) {
       </div>
 
       <div className="bg-launcher-surface border-t border-launcher-border px-4 sm:px-8 py-4 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-3 sm:gap-6 text-xs text-launcher-muted">
-          <span className="flex items-center gap-2" title={hardware.cpu}><Cpu className="w-4 h-4 flex-shrink-0" /> <span className="hidden sm:inline">CPU:</span> {hardware.cpu}</span>
-          <span className="flex items-center gap-2"><MemoryStick className="w-4 h-4 flex-shrink-0" /> <span className="hidden sm:inline">RAM:</span> {hardware.ram}</span>
-          <span className="flex items-center gap-2"><HardDrive className="w-4 h-4 flex-shrink-0" /> <span className="hidden sm:inline">Disk:</span> {hardware.disk}</span>
-          <span className="flex items-center gap-2"><Monitor className="w-4 h-4 flex-shrink-0" /> <span className="hidden sm:inline">GPU:</span> {hardware.gpu}</span>
+        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 text-xs text-launcher-muted">
+          <span className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-launcher-elevated/60" title={hardware.cpu}><Cpu className="w-4 h-4 flex-shrink-0 text-launcher-primary/70" /> {hardware.cpu}</span>
+          <span className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-launcher-elevated/60"><MemoryStick className="w-4 h-4 flex-shrink-0 text-launcher-primary/70" /> {hardware.ram}</span>
+          <span className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-launcher-elevated/60"><HardDrive className="w-4 h-4 flex-shrink-0 text-launcher-primary/70" /> {hardware.disk}</span>
+          <span className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-launcher-elevated/60 hidden md:flex" title={hardware.gpu}><Monitor className="w-4 h-4 flex-shrink-0 text-launcher-primary/70" /> {hardware.gpu}</span>
         </div>
         <div className="flex items-center gap-3">
+          <div className="hidden sm:flex items-center gap-2 px-3 py-2 rounded-lg bg-launcher-primary/10 text-launcher-primary text-xs font-medium" title="Сколько ОЗУ выделено Minecraft (меняется в Настройках)"><MemoryStick className="w-3.5 h-3.5" /> RAM для игры: {ramSetting} МБ</div>
           <button onClick={() => setShowSettings(true)} className="flex items-center gap-2 px-4 py-2 rounded-lg bg-launcher-elevated text-sm text-launcher-muted hover:text-launcher-text transition-colors"><Settings2 className="w-4 h-4" /> Настройки</button>
           <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-launcher-primary/10 text-launcher-primary text-xs"><div className="w-2 h-2 rounded-full bg-launcher-primary animate-pulse" />Сервер: Online</div>
         </div>
