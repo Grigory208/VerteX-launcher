@@ -93,6 +93,41 @@ export function PlayView({ auth, onInstalledChange }: PlayViewProps) {
     }
   }, [showSettings]);
 
+  // Фаза 23: разбор краша — причина, виновный мод, кнопки фикса
+  const [crashInfo, setCrashInfo] = useState<{ title: string; detail: string; culprit: string | null; logTail: string } | null>(null);
+  const [disablingMod, setDisablingMod] = useState(false);
+  useEffect(() => {
+    const api = (window as unknown as { electronAPI?: { onMinecraftClosed: (cb: (data: { crash?: { title: string; detail: string; culprit: string | null; logTail: string } | null }) => void) => () => void } }).electronAPI;
+    if (!api?.onMinecraftClosed) return;
+    const unsub = api.onMinecraftClosed((data) => setCrashInfo(data?.crash ?? null));
+    return unsub;
+  }, []);
+
+  const handleDisableCulprit = async () => {
+    if (!crashInfo?.culprit) return;
+    setDisablingMod(true);
+    try {
+      const settings = readLauncherSettings();
+      const res = await (window as any).electronAPI?.disableMod?.({ gamePath: settings.gamePath, fileName: crashInfo.culprit });
+      if (res?.success) {
+        setLaunchWarning(`Мод ${crashInfo.culprit} перемещён в mods_disabled — попробуйте запустить игру снова.`);
+        setCrashInfo(null);
+      } else {
+        setLaunchError(res?.error || 'Не удалось отключить мод');
+      }
+    } finally {
+      setDisablingMod(false);
+    }
+  };
+
+  const explainCrashViaJarvis = () => {
+    if (!crashInfo) return;
+    try {
+      sessionStorage.setItem('jarvis-pending-error', errorExplainPrompt(`${crashInfo.title}\n${crashInfo.detail}\nВиновник: ${crashInfo.culprit || 'не определён'}\nЛог:\n${crashInfo.logTail || ''}`));
+    } catch { /* sessionStorage может быть недоступен */ }
+    window.dispatchEvent(new Event('jarvis-explain-error'));
+  };
+
   useEffect(() => {
     const api = (window as any).electronAPI;
     if (!api?.clientStatus) return;
@@ -346,6 +381,7 @@ export function PlayView({ auth, onInstalledChange }: PlayViewProps) {
     setLaunched(false);
     setLaunchError('');
     setLaunchWarning('');
+    setCrashInfo(null);
 
     try {
       const api = (window as any).electronAPI;
@@ -700,6 +736,41 @@ export function PlayView({ auth, onInstalledChange }: PlayViewProps) {
               {launchWarning && (
                 <div className="mb-6 flex items-center gap-2.5 px-4 py-3 rounded-lg bg-launcher-warning/10 text-launcher-warning border border-launcher-warning/30 max-w-md animate-fade-in">
                   <AlertTriangle className="w-5 h-5 flex-shrink-0" /><span className="text-sm flex-1">{launchWarning}</span>
+                </div>
+              )}
+
+              {crashInfo && (
+                <div className="mb-6 px-4 py-4 rounded-xl bg-launcher-danger/10 border border-launcher-danger/30 max-w-md animate-fade-in">
+                  <div className="flex items-center gap-2.5 mb-1.5">
+                    <AlertTriangle className="w-5 h-5 text-launcher-danger flex-shrink-0" />
+                    <p className="text-sm font-bold text-launcher-danger">{crashInfo.title}</p>
+                  </div>
+                  <p className="text-sm text-launcher-text/90">{crashInfo.detail}</p>
+                  {crashInfo.culprit && (
+                    <div className="mt-2.5 flex items-center gap-2 text-xs">
+                      <span className="text-launcher-muted">Виновник:</span>
+                      <code className="px-2 py-1 rounded-md bg-launcher-bg border border-launcher-border font-mono text-launcher-danger break-all">{crashInfo.culprit}</code>
+                    </div>
+                  )}
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    {crashInfo.culprit && crashInfo.culprit.toLowerCase().endsWith('.jar') && (
+                      <button onClick={handleDisableCulprit} disabled={disablingMod} className="px-3 py-1.5 rounded-lg text-xs font-bold bg-launcher-danger/20 hover:bg-launcher-danger/30 text-launcher-danger transition-colors disabled:opacity-50">
+                        {disablingMod ? 'Отключаю…' : 'Отключить мод'}
+                      </button>
+                    )}
+                    <button onClick={explainCrashViaJarvis} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-launcher-danger/20 hover:bg-launcher-danger/30 text-launcher-danger transition-colors">
+                      <Sparkles className="w-3.5 h-3.5" /> Объяснить через JARVIS
+                    </button>
+                    <button onClick={() => (window as any).electronAPI?.openGameLog?.()} className="px-3 py-1.5 rounded-lg text-xs text-launcher-muted hover:text-launcher-text transition-colors">
+                      Открыть лог
+                    </button>
+                  </div>
+                  {crashInfo.logTail && (
+                    <details className="mt-2.5">
+                      <summary className="text-xs text-launcher-muted cursor-pointer select-none hover:text-launcher-text">Последние строки лога</summary>
+                      <pre className="mt-1.5 max-h-40 overflow-auto text-[10px] leading-4 text-launcher-muted whitespace-pre-wrap font-mono">{crashInfo.logTail}</pre>
+                    </details>
+                  )}
                 </div>
               )}
 

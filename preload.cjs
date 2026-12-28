@@ -77,4 +77,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('client-log', handler);
     return () => ipcRenderer.removeListener('client-log', handler);
   },
+  onMinecraftClosed: (callback) => {
+    const handler = (_e, data) => callback(data);
+    ipcRenderer.on('game-closed', handler);
+    return () => ipcRenderer.removeListener('game-closed', handler);
+  },
+  disableMod: (args) => ipcRenderer.invoke('disable-mod', args),
+  openGameLog: () => ipcRenderer.invoke('open-game-log'),
 });

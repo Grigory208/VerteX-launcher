@@ -807,6 +807,89 @@ async function ensureJavaRuntime(mcVersion, manualPath, gameDirectory, flavor) {
   }
 }
 
+// ============ ФАЗА 23: КРАШ-ПАРСЕР ============
+// Кольцевой буфер вывода игры: на 'close' разбираем его на человеческую
+// причину + виновника и шлём в UI вместе с 'game-closed'.
+const GAME_LOG_FILE = path.join(app.getPath('userData'), 'logs', 'latest-game.log');
+let gameOutputLines = [];
+
+function pushGameOutput(text) {
+  for (const line of text.split(/\r?\n/)) {
+    if (line.trim()) gameOutputLines.push(line);
+  }
+  if (gameOutputLines.length > 500) gameOutputLines = gameOutputLines.slice(-500);
+}
+
+function analyzeGameCrash(lines, code) {
+  const text = lines.join('\n');
+  // Виновник: путь к моду в mods/ из стектрейса, иначе Mod ID из резолвера Fabric
+  const jarMatch = text.match(/mods[/\\]([\w.\-+()%]+\.jar)/i);
+  const modIdMatch = text.match(/Mod ID:\s*'?([\w-]+)'?/i) || text.match(/\bmodid\s*'?([\w-]+)'?/i);
+  const culprit = jarMatch ? jarMatch[1] : (modIdMatch ? modIdMatch[1] : null);
+  const logTail = lines.slice(-25).join('\n').slice(-3000);
+
+  const rules = [
+    { re: /UnsupportedClassVersionError|class file version (\d+\.\d+)/i,
+      build: (m) => {
+        const major = m && m[1] ? parseInt(m[1], 10) : null; // 65.0 → Java 21
+        const need = major && major > 44 ? major - 44 : null;
+        return { title: 'Неверная версия Java', detail: need
+          ? `Файлы собраны под Java ${need}, а игра запущена другой версией. Смените «Тип Java» в настройках (нужная версия подберётся автоматически).`
+          : 'Игра запущена не той версией Java. Смените «Тип Java» в настройках.' };
+      } },
+    { re: /OutOfMemoryError|ran out of memory/i,
+      build: () => ({ title: 'Игра закончилась память (OutOfMemory)', detail: 'Выделенной RAM не хватило. Увеличьте память в настройках или попробуйте пресет «Максимум FPS».' }) },
+    { re: /Missing or unsupported mandatory dependencies|ModResolutionException|Could not find required mod/i,
+      build: () => ({ title: 'Моду не хватает зависимостей', detail: 'Один из модов требует отсутствующий или несовместимый мод/версию. Проверьте набор модов в каталоге или отключите виновный.' }) },
+    { re: /Mixin apply failed|MixinTargetNotFound|Critical injection failure|MixinTransformerError/i,
+      build: () => ({ title: 'Конфликт мода (Mixin)', detail: 'Мод использует mixin, несовместимый с этой версией игры/загрузчика или другим модом.' }) },
+    { re: /NoClassDefFoundError|NoSuchMethodError|NoSuchFieldError/i,
+      build: () => ({ title: 'Несовместимый мод', detail: 'Мод собран под другую версию игры (нет класса/метода). Отключите виновный мод или возьмите версию под вашу версию Minecraft.' }) },
+    { re: /ZipException|Invalid or corrupt jarfile|corrupted|crc check failed/i,
+      build: () => ({ title: 'Битый файл мода', detail: 'Один из .jar повреждён (чаще всего — недокачан). Отключите виновный мод и скачайте его заново.' }) },
+    { re: /GLX_|OpenGL|Unable to create GL context|vk.?Error|Driver/i,
+      build: () => ({ title: 'Проблема с графикой/драйвером', detail: 'Minecraft не смог инициализировать графику. Обновите драйвер видеокарты; на ноутбуках проверьте, что игра запускается на дискретной GPU.' }) },
+    { re: /AccessDeniedException|Permission denied/i,
+      build: () => ({ title: 'Нет доступа к файлам игры', detail: 'Файлы блокирует Windows/антивирус. Добавьте папку игры в исключения антивируса.' }) },
+    { re: /Unrecognized (?:VM )?option|Could not create the Java Virtual Machine|Invalid maximum heap size/i,
+      build: () => ({ title: 'Неверные JVM-аргументы', detail: 'В «Доп. JVM аргументах» опечатка или флаг не поддерживается этой Java. Очистите поле в настройках или примените пресет.' }) },
+  ];
+  for (const rule of rules) {
+    const m = text.match(rule.re);
+    if (m) return { ...rule.build(m), culprit, code, logTail };
+  }
+  return { title: 'Игра завершилась с ошибкой', detail: `Код выхода: ${code}. Точную причину можно посмотреть в логе или спросить JARVIS.`, culprit, code, logTail };
+}
+
+ipcMain.handle('disable-mod', (_e, args) => {
+  try {
+    const safe = path.basename(String((args && args.fileName) || ''));
+    if (!safe || !safe.toLowerCase().endsWith('.jar')) return { success: false, error: 'Некорректное имя мода' };
+    const modsDir = path.join(getGameDirectory(args && args.gamePath), 'mods');
+    const src = path.join(modsDir, safe);
+    if (!fs.existsSync(src)) return { success: false, error: `Файл ${safe} не найден в mods/` };
+    const disabledDir = path.join(modsDir, '..', 'mods_disabled');
+    fs.mkdirSync(disabledDir, { recursive: true });
+    let dst = path.join(disabledDir, safe);
+    let n = 1;
+    while (fs.existsSync(dst)) dst = path.join(disabledDir, safe.replace(/\.jar$/i, `_${n++}.jar`));
+    fs.renameSync(src, dst);
+    return { success: true, movedTo: dst };
+  } catch (e) {
+    return { success: false, error: e.message || String(e) };
+  }
+});
+
+ipcMain.handle('open-game-log', () => {
+  try {
+    if (!fs.existsSync(GAME_LOG_FILE)) return { success: false, error: 'Лог ещё не создан — запустите игру.' };
+    shell.openPath(GAME_LOG_FILE);
+    return { success: true };
+  } catch (e) {
+    return { success: false, error: e.message || String(e) };
+  }
+});
+
 ipcMain.handle('launch-minecraft', async (event, args) => {
   if (gameProcess) return { success: false, error: 'Игра уже запущена!' };
 
@@ -1022,12 +1105,28 @@ ipcMain.handle('launch-minecraft', async (event, args) => {
     };
 
     console.log(`[BACKEND] Запуск Minecraft [${loader}] ${version}...`);
+    gameOutputLines = [];
     gameProcess = await launcher.launch(launchConfig);
     if (!gameProcess) throw new Error('MCLC вернул null');
-    gameProcess.on('close', (code) => { gameProcess = null; if (mainWindow) mainWindow.webContents.send('game-closed'); });
-    gameProcess.on('error', (err) => { gameProcess = null; if (mainWindow) mainWindow.webContents.send('game-closed'); });
-    gameProcess.stdout.on('data', (d) => console.log(`[Minecraft]: ${d.toString().trim()}`));
-    gameProcess.stderr.on('data', (d) => console.error(`[Minecraft ERROR]: ${d.toString().trim()}`));
+    gameProcess.on('close', (code) => {
+      // Фаза 23: код 0 = нормальный выход, остальное — разбираем как краш
+      let crash = null;
+      if (code !== null && code !== 0 && gameOutputLines.length > 0) crash = analyzeGameCrash(gameOutputLines, code);
+      try {
+        fs.mkdirSync(path.dirname(GAME_LOG_FILE), { recursive: true });
+        fs.writeFileSync(GAME_LOG_FILE, gameOutputLines.join('\n'));
+      } catch (_) {}
+      gameOutputLines = [];
+      gameProcess = null;
+      if (mainWindow) mainWindow.webContents.send('game-closed', { code: code ?? 0, crash });
+    });
+    gameProcess.on('error', (err) => {
+      gameOutputLines = [];
+      gameProcess = null;
+      if (mainWindow) mainWindow.webContents.send('game-closed', { code: 1, crash: { title: 'Не удалось запустить игру', detail: err.message || String(err), culprit: null, code: 1, logTail: '' } });
+    });
+    gameProcess.stdout.on('data', (d) => { pushGameOutput(d.toString()); console.log(`[Minecraft]: ${d.toString().trim()}`); });
+    gameProcess.stderr.on('data', (d) => { pushGameOutput(d.toString()); console.error(`[Minecraft ERROR]: ${d.toString().trim()}`); });
 
     // Фаза 22: «Закрывать лаунчер при запуске игры». MCLC уже спавнит Java в
     // detached-режиме (options.overrides.detached: true по умолчанию), поэтому игра

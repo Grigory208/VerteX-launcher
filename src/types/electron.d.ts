@@ -25,7 +25,9 @@ declare global {
     launchMinecraft: (args: LaunchMinecraftArgs) => Promise<LaunchMinecraftResult>;
     onMinecraftStdout: (callback: (data: string) => void) => void;
     onMinecraftStderr: (callback: (data: string) => void) => void;
-    onMinecraftClosed: (callback: (data: { code: number }) => void) => void;
+    onMinecraftClosed: (callback: (data: { code: number; crash?: { title: string; detail: string; culprit: string | null; code: number; logTail: string } | null }) => void) => void;
+    disableMod: (args: { gamePath: string; fileName: string }) => Promise<{ success: boolean; movedTo?: string; error?: string }>;
+    openGameLog: () => Promise<{ success: boolean; error?: string }>;
     windowMinimize: () => Promise<void>;
     windowMaximize: () => Promise<void>;
     windowClose: () => Promise<void>;
