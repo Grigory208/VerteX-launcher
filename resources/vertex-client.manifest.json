@@ -1,0 +1,27 @@
+{
+  "name": "VerteX Client",
+  "description": "Курируемый FPS/PvP-стек: собирается лаунчером напрямую из Modrinth (последние совместимые версии). Ручные бандлы больше не нужны.",
+  "mcVersion": "1.21.11",
+  "loader": "fabric",
+  "loaderVersion": "0.16.5",
+  "source": "modrinth",
+  "mods": [
+    { "id": "fabric-api", "why": "база для всех Fabric-модов" },
+    { "id": "sodium", "why": "главный FPS-рендер" },
+    { "id": "lithium", "why": "оптимизация тик-логики (физика, мобы)" },
+    { "id": "iris", "why": "шейдеры" },
+    { "id": "sodium-extra", "why": "доп. настройки графики для Sodium" },
+    { "id": "reeses-sodium-options", "why": "удобное меню видео-настроек" },
+    { "id": "modmenu", "why": "меню модов в игре" },
+    { "id": "entityculling", "why": "не рендерит мобов за стенами" },
+    { "id": "immediatelyfast", "why": "ускорение отрисовки интерфейса" },
+    { "id": "ferrite-core", "why": "экономия ОЗУ" },
+    { "id": "krypton", "why": "оптимизация сетевого стека (PvP)" },
+    { "id": "dynamic-fps", "why": "не греет ПК в свёрнутом окне" },
+    { "id": "lambdynamiclights", "why": "динамический свет (факел в руке)" },
+    { "id": "3dskinlayers", "why": "объёмный скин" },
+    { "id": "fancymenu", "why": "кастомное меню с брендингом VerteX" },
+    { "id": "konkrete", "why": "зависимость FancyMenu" },
+    { "id": "melody", "why": "зависимость FancyMenu (аудио)" }
+  ]
+}

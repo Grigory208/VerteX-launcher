@@ -2156,6 +2156,46 @@ const CLIENT_MOD_DROP = [
 ];
 const CLIENT_MARKER = 'vertex-client.json';
 
+// ============ ФАЗА 24: СБОРКА КЛИЕНТА ИЗ MODRINTH ============
+// Курируемый манифест вместо ручного бандла: лаунчер сам резолвит последние
+// совместимые версии (MC + loader) и качает их через открытый API Modrinth.
+const MODRINTH_API = 'https://api.modrinth.com/v2';
+const MODRINTH_HEADERS = { 'User-Agent': 'VerteXLauncher/1.0 (github.com/Grigory208/VerteX-launcher)' };
+const CLIENT_MANIFEST = path.join(__dirname, 'resources', 'vertex-client.manifest.json');
+const CLIENT_LAYOUT_SRC = path.join(__dirname, 'resources', 'vertex-client-title-layout.txt');
+const CLIENT_BRAND_PNG = path.join(__dirname, 'resources', 'client-brand', 'vertex_client_logo.png');
+// Без этих модов клиент в принципе не заведётся — падаем сразу, не отдавая полумёртвую сборку
+const CLIENT_ESSENTIAL = ['fabric-api', 'sodium'];
+
+async function fetchModrinthJson(url, attempts = 3) {
+  for (let i = 1; i <= attempts; i++) {
+    try {
+      const r = await fetch(url, { headers: MODRINTH_HEADERS });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return await r.json();
+    } catch (e) {
+      if (i === attempts) throw e;
+      await new Promise((res) => setTimeout(res, 1500 * i));
+    }
+  }
+}
+
+// Брендинг меню клиента: логотип «VerteX Client» под логотипом Minecraft (FancyMenu)
+function applyClientBranding(root) {
+  try {
+    const assetsDir = path.join(root, 'config', 'fancymenu', 'assets');
+    fs.mkdirSync(assetsDir, { recursive: true });
+    fs.copyFileSync(CLIENT_BRAND_PNG, path.join(assetsDir, 'vertex_client_logo.png'));
+    const layoutDir = path.join(root, 'config', 'fancymenu', 'customization');
+    fs.mkdirSync(layoutDir, { recursive: true });
+    fs.copyFileSync(CLIENT_LAYOUT_SRC, path.join(layoutDir, 'title_screen_layout.txt'));
+    return true;
+  } catch (e) {
+    console.error('[BACKEND] branding:', e.message);
+    return false;
+  }
+}
+
 function getClientRoot(gamePath) {
   return path.join(getGameDirectory(gamePath), 'clients', 'vertex-client');
 }
@@ -2190,6 +2230,56 @@ ipcMain.handle('client-install', async (_e, gamePath) => {
       const msg = `Недостаточно места на диске: свободно ${installFreeMb} МБ, для VerteX Client нужно ~3 ГБ. Освободите место и попробуйте снова.`;
       sendClientLog(`❌ ${msg}`);
       return { success: false, error: msg };
+    }
+    // Фаза 24: сборка напрямую из Modrinth — ручной бандл больше не нужен.
+    // Резолвим последние версии из манифеста под MC+loader, качаем в mods/.
+    if (fs.existsSync(CLIENT_MANIFEST)) {
+      try {
+        const manifest = JSON.parse(fs.readFileSync(CLIENT_MANIFEST, 'utf-8'));
+        const gv = encodeURIComponent(JSON.stringify([manifest.mcVersion]));
+        const ld = encodeURIComponent(JSON.stringify([manifest.loader]));
+        const modsDir = path.join(root, 'mods');
+        fs.mkdirSync(modsDir, { recursive: true });
+        // mods/ клиента полностью принадлежит лаунчеру — чистим перед сборкой
+        for (const f of fs.readdirSync(modsDir)) {
+          try { fs.unlinkSync(path.join(modsDir, f)); } catch (_) {}
+        }
+        sendClientLog(`🧩 Собираю VerteX Client из Modrinth (${manifest.mods.length} модов, ${manifest.mcVersion})...`);
+        const failed = [];
+        const total = manifest.mods.length;
+        for (let i = 0; i < total; i++) {
+          const slug = typeof manifest.mods[i] === 'string' ? manifest.mods[i] : manifest.mods[i].id;
+          try {
+            const versions = await fetchModrinthJson(`${MODRINTH_API}/project/${encodeURIComponent(slug)}/version?game_versions=${gv}&loaders=${ld}`);
+            if (!Array.isArray(versions) || versions.length === 0) throw new Error('нет версии для ' + manifest.mcVersion);
+            const v = versions[0];
+            const file = v.files.find((f) => f.primary) || v.files[0];
+            await downloadFile(file.url, path.join(modsDir, file.filename), 3);
+            sendClientLog(`✅ ${slug} — ${file.filename} (${i + 1}/${total})`);
+          } catch (e) {
+            failed.push(`${slug}: ${e.message}`);
+            sendClientLog(`⚠️ ${slug}: ${e.message}`);
+          }
+        }
+        const essentialFailed = failed.filter((f) => CLIENT_ESSENTIAL.some((s) => f.startsWith(s + ':')));
+        if (essentialFailed.length) throw new Error('Не скачались критичные моды: ' + essentialFailed.join('; '));
+        if (failed.length) sendClientLog(`⚠️ Не скачались (${failed.length}): ${failed.join('; ')} — клиент будет работать, но лучше переустановить позже.`);
+        applyClientBranding(root);
+        fs.writeFileSync(path.join(root, CLIENT_MARKER), JSON.stringify({
+          installedAt: Date.now(),
+          source: 'modrinth',
+          mods: total - failed.length,
+          total,
+          tag: 'modrinth',
+          mcVersion: manifest.mcVersion,
+          loader: manifest.loader,
+          loaderVersion: manifest.loaderVersion,
+        }, null, 2));
+        sendClientLog(`🎉 VerteX Client готов: ${total - failed.length}/${total} модов из Modrinth + брендинг меню.`);
+        return { success: true, source: 'modrinth', mods: total - failed.length };
+      } catch (mErr) {
+        sendClientLog(`⚠️ Сборка из Modrinth не удалась (${mErr.message}). Пробую бандл с GitHub...`);
+      }
     }
     sendClientLog('⬇️ Скачиваю бандл VerteX Client (~580 МБ)...');
     await downloadFile(CLIENT_BUNDLE.url, bundlePath, 3, (received, total) => {
