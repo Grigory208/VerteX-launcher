@@ -92,10 +92,11 @@ export function useAuth() {
       options: { data: { username } },
     });
     if (!error && data.user) {
+      // role в payload не передаём: колонка role запрещена к UPDATE для юзеров
+      // (антн-эскалация), а дефолт 'user' выставляет триггер handle_new_user.
       await supabase.from('profiles').upsert({
         id: data.user.id,
         username,
-        role: 'user',
       });
     }
     return { error };
