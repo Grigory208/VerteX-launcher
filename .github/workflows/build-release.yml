@@ -29,6 +29,9 @@ jobs:
 
       - name: Build renderer (tsc + vite)
         run: npm run build
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
 
       - name: Build and publish installer to release
         run: npx electron-builder --win --publish always
