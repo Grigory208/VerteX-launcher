@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Check, FolderOpen, HardDrive, X, Cpu, MemoryStick, Trash2, AlertTriangle, Bookmark, CloudUpload, CloudDownload, Gamepad2, LogOut, Leaf, Scale, Zap } from 'lucide-react';
+import { Check, FolderOpen, HardDrive, X, Cpu, MemoryStick, Trash2, AlertTriangle, Bookmark, CloudUpload, CloudDownload, Gamepad2, LogOut, Leaf, Scale, Zap, Snowflake } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
+import { readFestivePref, writeFestivePref } from '@/lib/festive';
 
 interface SettingsModalProps {
   onClose: () => void;
@@ -92,6 +93,8 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
   const [hudStatus, setHudStatus] = useState<{ ok: boolean; text: string } | null>(null);
 
   const electronApi = window.electronAPI;
+  // 🎄 Новогодняя тема — визуальная настройка, не связана с launcher-settings.
+  const [festive, setFestive] = useState(() => readFestivePref());
 
   useEffect(() => {
     setSettings(readSettings());
@@ -282,6 +285,35 @@ export function SettingsModal({ onClose }: SettingsModalProps) {
         </div>
 
         <div className="p-6 space-y-8">
+          {/* Секция оформления */}
+          <section>
+            <div className="flex items-start gap-3 mb-5">
+              <div className="p-2 rounded-lg bg-launcher-primary/10 text-launcher-primary"><Snowflake className="w-5 h-5" /></div>
+              <div>
+                <h3 className="font-display font-bold text-launcher-text">Оформление</h3>
+                <p className="text-sm text-launcher-muted mt-1">Внешний вид лаунчера.</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => { const next = !festive; setFestive(next); writeFestivePref(next); }}
+              className="w-full flex items-center justify-between gap-4 bg-launcher-bg border border-launcher-border rounded-lg px-4 py-3 text-left hover:border-launcher-primary/50 transition-colors"
+            >
+              <span>
+                <span className="block text-sm text-launcher-text">🎄 Новогодняя тема</span>
+                <span className="block text-xs text-launcher-muted mt-0.5">
+                  Снегопад и гирлянда в заголовке окна. С 15 декабря по 14 января включается сама.
+                </span>
+              </span>
+              <span
+                className={`relative shrink-0 w-11 h-6 rounded-full transition-colors ${festive ? 'bg-launcher-primary' : 'bg-launcher-border'}`}
+                aria-hidden
+              >
+                <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform ${festive ? 'translate-x-5' : ''}`} />
+              </span>
+            </button>
+          </section>
+
           {/* Секция с диском */}
           <section>
             <div className="flex items-start gap-3 mb-5">

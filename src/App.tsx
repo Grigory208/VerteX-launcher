@@ -18,6 +18,8 @@ import { EditorOverlay } from '@/components/EditorOverlay';
 import { UpdateBanner } from '@/components/UpdateBanner';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { TitleBar } from '@/components/TitleBar';
+import { Snowfall } from '@/components/Snowfall';
+import { readFestivePref } from '@/lib/festive';
 import { EditorProvider, useEditor } from '@/hooks/useEditor';
 import { useAuth } from '@/hooks/useAuth';
 import { useInstalledVersions } from '@/hooks/useInstalledVersions';
@@ -29,6 +31,13 @@ function AppContent() {
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const { refreshKey, triggerRefresh } = useInstalledVersions();
   const { editMode } = useEditor();
+  // 🎄 Новогодняя тема (снегопад + гирлянда): сезонная по умолчанию, переключается в настройках.
+  const [festive, setFestive] = useState(() => readFestivePref());
+  useEffect(() => {
+    const handler = () => setFestive(readFestivePref());
+    window.addEventListener('vertex-festive-change', handler);
+    return () => window.removeEventListener('vertex-festive-change', handler);
+  }, []);
 
   const handleInstalledChange = useCallback(() => {
     triggerRefresh();
@@ -58,7 +67,8 @@ function AppContent() {
 
   return (
     <div className="h-screen w-screen flex flex-col bg-launcher-bg text-launcher-text overflow-hidden relative">
-      <TitleBar />
+      <TitleBar festive={festive} />
+      {festive && <Snowfall />}
       <div className={`flex flex-1 min-h-0 w-full transition-all duration-300 ${editMode ? 'scale-[0.96] opacity-50 grayscale-[30%]' : ''}`}>
         <Sidebar
           activeView={effectiveView}

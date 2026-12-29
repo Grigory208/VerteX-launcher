@@ -8,7 +8,30 @@ type AppRegion = 'drag' | 'no-drag';
 
 const region = (r: AppRegion) => ({ WebkitAppRegion: r }) as React.CSSProperties;
 
-export function TitleBar() {
+// 🎄 Гирлянда вдоль нижней кромки тайтлбара (новогодняя тема). Лампочки чередуют
+// цвета и мягко «моргают» попеременно через animation-delay.
+const GARLAND_COLORS = ['#ff3d57', '#ffab00', '#00e676', '#00b0ff', '#c084fc'];
+
+function Garland() {
+  return (
+    <div className="absolute left-0 right-0 bottom-[-4px] h-2 flex items-center justify-around pointer-events-none">
+      {GARLAND_COLORS.concat(GARLAND_COLORS).concat(GARLAND_COLORS).map((color, i) => (
+        <span
+          key={i}
+          className="block w-1.5 h-1.5 rounded-full animate-pulse"
+          style={{
+            backgroundColor: color,
+            boxShadow: `0 0 6px 1px ${color}`, // свечение лампочки
+            animationDelay: `${(i % GARLAND_COLORS.length) * 0.35}s`,
+            animationDuration: '2.2s',
+          }}
+        />
+      ))}
+    </div>
+  );
+}
+
+export function TitleBar({ festive = false }: { festive?: boolean }) {
   const api = (window as unknown as { electronAPI?: { windowMinimize: () => Promise<void>; windowMaximize: () => Promise<void>; windowClose: () => Promise<void> } }).electronAPI;
   if (!api?.windowClose) return null;
 
@@ -16,14 +39,17 @@ export function TitleBar() {
     <div
       // z-[95]: выше оверлея режима редактирования (z-[90]) и модалок (z-50), чтобы
       // кнопки окна и перетаскивание работали всегда.
-      className="h-9 shrink-0 flex items-center justify-between pl-4 pr-0 select-none bg-launcher-bg border-b border-launcher-border z-[95]"
+      className="relative h-9 shrink-0 flex items-center justify-between pl-4 pr-0 select-none bg-launcher-bg border-b border-launcher-border z-[95]"
       style={region('drag')}
       onDoubleClick={() => void api.windowMaximize()}
     >
       <div className="flex items-center gap-2 font-display text-sm font-semibold tracking-wide">
-        <span className="text-launcher-primary">VerteX</span>
+        <span className="text-launcher-primary">{festive ? '⛄' : ''}</span>
+        <span className={festive ? 'text-launcher-danger' : 'text-launcher-primary'}>VerteX</span>
         <span className="text-launcher-text">Launcher</span>
+        {festive && <span className="text-xs" aria-hidden>🎄</span>}
       </div>
+      {festive && <Garland />}
 
       <div className="flex h-full" style={region('no-drag')} onDoubleClick={(e) => e.stopPropagation()}>
         <button
