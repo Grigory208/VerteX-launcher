@@ -9,7 +9,7 @@ export function EditToggleButton() {
   return (
     <button
       onClick={enterEditMode}
-      className="fixed top-4 right-4 z-[80] flex items-center gap-2 px-4 py-2.5 rounded-xl bg-launcher-surface/90 backdrop-blur-sm border border-launcher-border text-launcher-muted hover:text-launcher-primary hover:border-launcher-primary/50 text-sm font-medium shadow-lg transition-all animate-fade-in"
+      className="fixed top-14 right-4 z-[80] flex items-center gap-2 px-4 py-2.5 rounded-xl bg-launcher-surface/90 backdrop-blur-sm border border-launcher-border text-launcher-muted hover:text-launcher-primary hover:border-launcher-primary/50 text-sm font-medium shadow-lg transition-all animate-fade-in"
     >
       <Pencil className="w-4 h-4" />
       Редактировать экран

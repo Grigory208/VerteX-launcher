@@ -9,7 +9,7 @@ export function EditorToolbar() {
 
   return (
     <>
-      <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[100] flex items-center gap-3 bg-launcher-surface border border-launcher-primary/40 rounded-xl px-4 py-2.5 shadow-2xl animate-fade-in">
+      <div className="fixed top-14 left-1/2 -translate-x-1/2 z-[100] flex items-center gap-3 bg-launcher-surface border border-launcher-primary/40 rounded-xl px-4 py-2.5 shadow-2xl animate-fade-in">
         <span className="text-sm font-display text-launcher-primary font-bold flex items-center gap-2">
           <Palette className="w-4 h-4" /> Режим редактирования
         </span>
@@ -46,7 +46,7 @@ function InspectorPanel({ selector }: { selector: string }) {
   const [tab, setTab] = useState<'colors' | 'layout' | 'text'>('colors');
 
   return (
-    <div className="fixed right-4 top-16 z-[100] w-64 bg-launcher-surface border border-launcher-border rounded-xl shadow-2xl animate-slide-up overflow-hidden">
+    <div className="fixed right-4 top-28 z-[100] w-64 bg-launcher-surface border border-launcher-border rounded-xl shadow-2xl animate-slide-up overflow-hidden">
       <div className="px-3 py-2 border-b border-launcher-border">
         <p className="text-[10px] text-launcher-muted truncate font-mono">{selector}</p>
       </div>
