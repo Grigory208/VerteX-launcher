@@ -1108,21 +1108,29 @@ ipcMain.handle('launch-minecraft', async (event, args) => {
     gameOutputLines = [];
     gameProcess = await launcher.launch(launchConfig);
     if (!gameProcess) throw new Error('MCLC вернул null');
+    // Node после 'error' (не удалось заспавнить Java) присылает ещё и 'close' — без флага
+    // второй game-closed с crash:null затирал бы карточку краша, показанную по 'error'.
+    let gameClosedNotified = false;
     gameProcess.on('close', (code) => {
       // Фаза 23: код 0 = нормальный выход, остальное — разбираем как краш
-      let crash = null;
-      if (code !== null && code !== 0 && gameOutputLines.length > 0) crash = analyzeGameCrash(gameOutputLines, code);
       try {
         fs.mkdirSync(path.dirname(GAME_LOG_FILE), { recursive: true });
         fs.writeFileSync(GAME_LOG_FILE, gameOutputLines.join('\n'));
       } catch (_) {}
+      const linesSnapshot = gameOutputLines;
       gameOutputLines = [];
       gameProcess = null;
+      if (gameClosedNotified) return; // уже сообщили по 'error'
+      gameClosedNotified = true;
+      let crash = null;
+      if (code !== null && code !== 0 && linesSnapshot.length > 0) crash = analyzeGameCrash(linesSnapshot, code);
       if (mainWindow) mainWindow.webContents.send('game-closed', { code: code ?? 0, crash });
     });
     gameProcess.on('error', (err) => {
       gameOutputLines = [];
       gameProcess = null;
+      if (gameClosedNotified) return;
+      gameClosedNotified = true;
       if (mainWindow) mainWindow.webContents.send('game-closed', { code: 1, crash: { title: 'Не удалось запустить игру', detail: err.message || String(err), culprit: null, code: 1, logTail: '' } });
     });
     gameProcess.stdout.on('data', (d) => { pushGameOutput(d.toString()); console.log(`[Minecraft]: ${d.toString().trim()}`); });

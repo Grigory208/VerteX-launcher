@@ -70,7 +70,7 @@ function AppContent() {
         <main className="flex-1 h-full overflow-hidden relative">
           <button
             onClick={() => setMobileSidebarOpen(true)}
-            className="md:hidden fixed top-3 left-3 z-20 p-2.5 rounded-lg bg-launcher-surface border border-launcher-border text-launcher-text"
+            className="md:hidden fixed top-14 left-3 z-20 p-2.5 rounded-lg bg-launcher-surface border border-launcher-border text-launcher-text"
             aria-label="Открыть меню"
           >
             <Menu className="w-5 h-5" />

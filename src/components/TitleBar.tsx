@@ -14,7 +14,9 @@ export function TitleBar() {
 
   return (
     <div
-      className="h-9 shrink-0 flex items-center justify-between pl-4 pr-0 select-none bg-launcher-bg border-b border-launcher-border z-30"
+      // z-[95]: выше оверлея режима редактирования (z-[90]) и модалок (z-50), чтобы
+      // кнопки окна и перетаскивание работали всегда.
+      className="h-9 shrink-0 flex items-center justify-between pl-4 pr-0 select-none bg-launcher-bg border-b border-launcher-border z-[95]"
       style={region('drag')}
       onDoubleClick={() => void api.windowMaximize()}
     >
@@ -23,7 +25,7 @@ export function TitleBar() {
         <span className="text-launcher-text">Launcher</span>
       </div>
 
-      <div className="flex h-full" style={region('no-drag')}>
+      <div className="flex h-full" style={region('no-drag')} onDoubleClick={(e) => e.stopPropagation()}>
         <button
           onClick={() => void api.windowMinimize()}
           className="h-full w-12 flex items-center justify-center text-launcher-muted hover:bg-white/10 hover:text-launcher-text transition-colors"
