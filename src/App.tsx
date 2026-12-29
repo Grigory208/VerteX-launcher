@@ -17,6 +17,7 @@ import { EditToggleButton } from '@/components/EditToggleButton';
 import { EditorOverlay } from '@/components/EditorOverlay';
 import { UpdateBanner } from '@/components/UpdateBanner';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { TitleBar } from '@/components/TitleBar';
 import { EditorProvider, useEditor } from '@/hooks/useEditor';
 import { useAuth } from '@/hooks/useAuth';
 import { useInstalledVersions } from '@/hooks/useInstalledVersions';
@@ -56,8 +57,9 @@ function AppContent() {
   }, []);
 
   return (
-    <div className="h-screen w-screen flex bg-launcher-bg text-launcher-text overflow-hidden relative">
-      <div className={`flex w-full h-full transition-all duration-300 ${editMode ? 'scale-[0.96] opacity-50 grayscale-[30%]' : ''}`}>
+    <div className="h-screen w-screen flex flex-col bg-launcher-bg text-launcher-text overflow-hidden relative">
+      <TitleBar />
+      <div className={`flex flex-1 min-h-0 w-full transition-all duration-300 ${editMode ? 'scale-[0.96] opacity-50 grayscale-[30%]' : ''}`}>
         <Sidebar
           activeView={effectiveView}
           onViewChange={setActiveView}

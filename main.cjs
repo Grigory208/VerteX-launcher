@@ -73,7 +73,7 @@ function writeSettingsFile(settings) {
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1280, height: 800, minWidth: 1024, minHeight: 700, frame: false,
-    title: 'Vertex Launcher',
+    title: 'VerteX Launcher',
     backgroundColor: '#0a0e16',
     show: false,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false },
