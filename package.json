@@ -74,7 +74,7 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "shortName": "VerteX"
+      "shortcutName": "VerteX"
     },
     "publish": {
       "provider": "github",
