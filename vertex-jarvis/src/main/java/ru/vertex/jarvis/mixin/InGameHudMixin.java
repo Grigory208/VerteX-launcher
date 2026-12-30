@@ -12,7 +12,7 @@ import ru.vertex.jarvis.JarvisHud;
 
 /**
  * Точка входа в рендер: хвост InGameHud.render (метод render (DrawContext, RenderTickCounter))
- * — сигнатура одинакова в 1.21.1 и 1.21.11. defaultRequire=0 — не роняем игру.
+ * — сигнатура render для MC 1.21.11. defaultRequire=0 — не роняем игру.
  */
 @Mixin(InGameHud.class)
 public abstract class InGameHudMixin {

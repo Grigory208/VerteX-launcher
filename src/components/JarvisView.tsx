@@ -32,9 +32,9 @@ const HELLO =
   'На связи JARVIS. Управляю лаунчером: проверю совместимость сборки, найду мод, соберу модпак.\n' +
   'Примеры:\n' +
   '• проверь совместимость сборки «Моя сборка»\n' +
-  '• собери сборку под 1.21.1 fabric: sodium, lithium, jei\n' +
+  '• собери сборку под 1.21.11 fabric: sodium, lithium, jei\n' +
   '• найди мод sodium\n' +
-  '• запусти 1.21.1';
+  '• запусти 1.21.11';
 
 export function JarvisView({ auth, onViewChange }: JarvisViewProps) {
   const { searchMods } = useModrinth();
@@ -80,11 +80,11 @@ export function JarvisView({ auth, onViewChange }: JarvisViewProps) {
       try {
         names = await suggestModNames(requestText);
       } catch (e) {
-        push({ role: 'jarvis', text: `Не смог получить состав: ${(e as Error).message}\nМожно и вручную: "собери сборку под 1.21.1 fabric: sodium, lithium"` });
+        push({ role: 'jarvis', text: `Не смог получить состав: ${(e as Error).message}\nМожно и вручную: "собери сборку под 1.21.11 fabric: sodium, lithium"` });
         return;
       }
       if (!names.length) {
-        push({ role: 'jarvis', text: 'Мозг не дал валидный список. Попробуй так: "собери сборку под 1.21.1 fabric: sodium, lithium, jei".' });
+        push({ role: 'jarvis', text: 'Мозг не дал валидный список. Попробуй так: "собери сборку под 1.21.11 fabric: sodium, lithium, jei".' });
         return;
       }
     }
@@ -231,7 +231,7 @@ export function JarvisView({ auth, onViewChange }: JarvisViewProps) {
       });
       return;
     }
-    const mcVersion = query.match(/1\.\d{1,2}(?:\.\d{1,2})?/)?.[0] ?? '1.21.1';
+    const mcVersion = query.match(/1\.\d{1,2}(?:\.\d{1,2})?/)?.[0] ?? '1.21.11';
     push({ role: 'jarvis', text: `Генерирую каркас Fabric-мода для ${mcVersion}...` });
     const api = (window as unknown as { electronAPI?: { jarvisScaffoldMod?: (o: unknown) => Promise<{ success: boolean; error?: string; modid?: string; dir?: string; javaVersion?: number; yarn?: string; loaderVer?: string; fabricApi?: string }> } }).electronAPI;
     if (!api?.jarvisScaffoldMod) {
@@ -271,7 +271,7 @@ export function JarvisView({ auth, onViewChange }: JarvisViewProps) {
     try {
       const intent: JarvisIntent = parseCommand(text);
       if (intent.kind === 'build') {
-        await handleBuild(text, intent.mcVersion ?? '1.21.1', intent.loader ?? 'fabric', intent.modNames);
+        await handleBuild(text, intent.mcVersion ?? '1.21.11', intent.loader ?? 'fabric', intent.modNames);
       } else if (intent.kind === 'compat') {
         await handleCompat(intent.packName);
       } else if (intent.kind === 'moddev') {
@@ -427,7 +427,7 @@ export function JarvisView({ auth, onViewChange }: JarvisViewProps) {
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') onSend(); }}
-          placeholder="Например: собери сборку под 1.20.1 fabric: sodium, lithium"
+          placeholder="Например: собери сборку под 1.21.11 fabric: sodium, lithium"
           className="flex-1 bg-launcher-surface border border-launcher-border rounded-lg px-3 py-2 text-sm outline-none focus:border-launcher-accent"
           disabled={busy}
         />

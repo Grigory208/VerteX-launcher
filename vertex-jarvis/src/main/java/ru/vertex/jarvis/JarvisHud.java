@@ -20,9 +20,8 @@ import java.util.List;
  * рендер — только fill() (плоские квады, GPU-дешёвые), ноль аллокаций в кадре.
  * Логика не чаще одного раза в 100 мс, реплики не чаще 5 с.
  *
- * Озвучка: ванильный диктор (NarratorManager.narrate(String) = method_19788 —
- * идентичен в 1.21.1 и 1.21.11) + дублирующее сообщение в чат (ChatHud.addMessage
- * = method_1812 — идентичен). Русский TTS берётся из системного голоса Windows.
+ * Озвучка: ванильный диктор (NarratorManager.narrate(Text)) + дублирующее сообщение
+ * в чат (ChatHud.addMessage). Русский TTS берётся из системного голоса Windows.
  *
  * Управление (GLFW-опрос, версия-иммунно):
  *   J        — доклад (здоровье, голод, координаты, FPS);
@@ -192,7 +191,7 @@ public final class JarvisHud {
      * толпа/враги → отступает за спину и краснеет; тишина 8 с → возвращается к плечу.
      * getEntitiesByClass method_8390 (владелец class_1924 EntityView, вызов через class_638 = HIER),
      * isAlive method_5805 (class_1297), getMapColor method_26205 (владелец class_4970$class_4971,
-     * вызов через class_2680 = HIER) — идентичны в 1.21.1 и 1.21.11.
+     * вызов через class_2680 = HIER) — API MC 1.21.11.
      */
     private static void scanWorld(MinecraftClient mc, long now) {
         try {
@@ -281,7 +280,7 @@ public final class JarvisHud {
      * «Думает» раз в 2 с: оценивает ситуацию по приоритетам (критичное здоровье →
      * голод → ночь + мобы → окружение → толпа) и сам решает, стоит ли говорить.
      * Обычное размышление — не чаще раза в 60 с, критичное — 15–20 с.
-     * isNight method_23886 ()Z (class_1937 — идентичен в 1.21.1/1.21.11,
+     * isNight method_23886 ()Z (class_1937 — MC 1.21.11,
      * вызов через class_638 = HIER); getHealth method_6032 и getFoodLevel
      * method_7586 уже верифицированы.
      */
@@ -501,13 +500,13 @@ public final class JarvisHud {
         }
     }
 
-    /** Текущее предположение о режиме: true = креатив. Проверять PlayerEntity.isCreative() нельзя:
-     *  в 1.21.1 это method_7337, в 1.21.11 метод перенесён (method_68878) — прямой вызов сломан. */
+    /** Текущее предположение о режиме: true = креатив. В MC 1.21.11 PlayerEntity.isCreative()
+     *  перенесён (method_68878), поэтому используем внутреннее состояние. */
     private static boolean creativeState = false;
 
     /** Смена режима: шлём команду «вслепую» по внутреннему toggle-состоянию
-     *  (sendChatCommand method_45730 (Ljava/lang/String;)V идентичен в 1.21.1/1.21.11;
-     *  sendCommand method_45731 удалён в 1.21.11). */
+     *  (sendChatCommand method_45730 (Ljava/lang/String;)V для MC 1.21.11;
+     *  sendCommand method_45731 удалён). */
     private static void switchGameMode(MinecraftClient mc) {
         try {
             if (System.currentTimeMillis() - lastSay < 2000) return;
@@ -532,7 +531,7 @@ public final class JarvisHud {
         lastSay = System.currentTimeMillis();
         try {
             if (JarvisMod.CONFIG.voice) {
-                mc.getNarratorManager().narrate(s);
+                mc.getNarratorManager().narrate(Text.literal(s));
             }
         } catch (Throwable ignored) {
         }
@@ -575,7 +574,7 @@ public final class JarvisHud {
      * (z_v < 0.4) и ЗА СТЕНАМИ (трассировка луча глазами игрока → шар по 12 точкам,
      * BlockPos.ofFloored method_49637 + getBlockState method_8320 + isAir method_26215).
      *
-     * Все API идентичны в 1.21.1 и 1.21.11:
+     * Используемые API — для MC 1.21.11:
      *   getEyePos method_33571, getYaw method_36454, getPitch method_36455,
      *   getFov method_41808 + SimpleOption.getValue method_41748, Vec3.x/y/z = field_1352/1351/1350.
      * Спутники летают вокруг шара в 3D и корректно уходят ЗА него и ВПЕРЕДИ.
