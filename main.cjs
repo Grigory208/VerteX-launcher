@@ -259,7 +259,7 @@ ipcMain.handle('jarvis-scaffold-mod', async (event, opts) => {
   try {
     const name = String((opts && opts.name) || '').trim();
     const gamePath = String((opts && opts.gamePath) || '').trim();
-    const mcVersion = String((opts && opts.mcVersion) || '1.21.1').trim();
+    const mcVersion = String((opts && opts.mcVersion) || '1.21.11').trim();
     if (!gamePath) return { success: false, error: 'Не указан путь к игре (gamePath)' };
 
     let modid = name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'example_mod';
@@ -276,17 +276,17 @@ ipcMain.handle('jarvis-scaffold-mod', async (event, opts) => {
     const optRelease = major >= 9 ? major : 8;
 
     // Свежие версии yarn/loader/fabric-api (meta.fabricmc.net / Modrinth), с проверенным fallback.
-    let yarn = mcVersion + '+build.1';
-    let loaderVer = '0.16.14';
+    let yarn = mcVersion === '1.21.11' ? '1.21.11+build.6' : mcVersion + '+build.1';
+    let loaderVer = '0.20.1';
     try {
       const y = await httpsJson(`https://meta.fabricmc.net/v2/versions/yarn/${encodeURIComponent(mcVersion)}?limit=1`, 10000);
-      if (Array.isArray(y) && y[0] && y[0].version_number) yarn = y[0].version_number;
+      if (Array.isArray(y) && y[0] && y[0].version) yarn = y[0].version;
     } catch (_) {}
     try {
       const l = await httpsJson('https://meta.fabricmc.net/v2/versions/loader?limit=1', 10000);
       if (Array.isArray(l) && l[0] && l[0].version) loaderVer = l[0].version;
     } catch (_) {}
-    let fabricApi = '0.116.1+1.21.1';
+    let fabricApi = mcVersion === '1.21.11' ? '0.141.6+1.21.11' : '0.116.1+1.21.1';
     try {
       const gv = JSON.stringify([mcVersion]);
       const ld = JSON.stringify(['fabric']);
@@ -332,7 +332,7 @@ rootProject.name = '${modid}'
 
     files['build.gradle'] =
 `plugins {
-	id 'fabric-loom' version '1.7-SNAPSHOT'
+	id 'fabric-loom' version '1.13.3'
 	id 'maven-publish'
 }
 
